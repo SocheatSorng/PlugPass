@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: plain login form</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Plain login form</h1>
+        <form id="login" method="post" action="#">
+            <label
+                >Email <input id="email" name="email" type="email" autocomplete="username"
+            /></label>
+            <label>Password <input id="pw" name="password" type="password" /></label>
+            <button type="submit">Sign in</button>
+        </form>
+        <form role="search"><input type="search" name="q" placeholder="Search" /></form>
+        <p id="result"></p>
+        <script src="pages.js"></script>
+    </body>
+</html>

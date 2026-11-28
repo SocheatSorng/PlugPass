@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: framework-style login (no form, tracked value)</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Framework-style login</h1>
+        <p>
+            Like React: the page keeps its own state and ignores
+            <code>input.value = ...</code> followed by an input event. Only a fill through the
+            native value setter is seen.
+        </p>
+        <div class="card">
+            <input id="user" name="username" placeholder="Username" />
+            <input id="pw" name="password" type="password" placeholder="Password" />
+            <button id="go" type="button">Sign in</button>
+        </div>
+        <p id="state">state: username="" password length=0</p>
+        <script src="pages.js"></script>
+        <script>
+            PlugPassTestPage.trackLikeReact(["user", "pw"]);
+        </script>
+    </body>
+</html>

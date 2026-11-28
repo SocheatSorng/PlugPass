@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: forms that are not logins</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Nothing here is a login</h1>
+        <form id="search" role="search"><input type="text" name="q" placeholder="Search" /></form>
+        <form id="signup">
+            <input name="email" type="email" autocomplete="email" />
+            <input name="new" type="password" autocomplete="new-password" />
+            <input name="confirm" type="password" autocomplete="new-password" />
+        </form>
+        <form id="change">
+            <input name="current" type="password" autocomplete="current-password" />
+            <input name="next" type="password" />
+            <input name="again" type="password" />
+        </form>
+        <form id="disabled">
+            <input name="user" disabled /><input name="pass" type="password" disabled />
+        </form>
+        <form id="newsletter"><input name="city" placeholder="City" /><input name="zip" /></form>
+        <script src="pages.js"></script>
+    </body>
+</html>

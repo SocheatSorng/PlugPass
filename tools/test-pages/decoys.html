@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: hidden decoy fields</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Hidden decoys must never be filled</h1>
+        <form id="decoy-hidden" class="gone">
+            <input name="user" /><input name="pass" type="password" />
+        </form>
+        <form id="decoy-invisible" style="visibility: hidden">
+            <input name="user" /><input name="pass" type="password" />
+        </form>
+        <form id="decoy-transparent" style="opacity: 0">
+            <input name="user" /><input name="pass" type="password" />
+        </form>
+        <form id="decoy-tiny">
+            <input name="user" class="tiny" /><input name="pass" type="password" class="tiny" />
+        </form>
+        <form id="decoy-attr" hidden>
+            <input name="user" /><input name="pass" type="password" />
+        </form>
+        <form id="real">
+            <label>Username <input id="user" name="user" /></label>
+            <label>Password <input id="pw" name="pass" type="password" /></label>
+            <button type="submit">Sign in</button>
+        </form>
+        <script src="pages.js"></script>
+    </body>
+</html>

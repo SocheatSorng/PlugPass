@@ -15,6 +15,11 @@ export default [
     },
   },
   {
+    // Local test pages for the extension (phase 6): plain browser scripts, never shipped.
+    files: ["tools/test-pages/**/*.js"],
+    languageOptions: { ecmaVersion: 2023, sourceType: "script", globals: { ...globals.browser } },
+  },
+  {
     files: ["tests/**/*.js", "*.js"],
     languageOptions: {
       ecmaVersion: 2023,
