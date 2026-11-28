@@ -1,6 +1,8 @@
 # PlugPass spec
 
-Status: draft, 2026-11-24. Intent: [docs/intent/usb-security-key.md](intent/usb-security-key.md).
+Status: draft, 2026-11-24; passwords section added 2026-11-28. Intent:
+[docs/intent/usb-security-key.md](intent/usb-security-key.md),
+[docs/intent/password-manager.md](intent/password-manager.md).
 
 ## Objective
 
@@ -8,8 +10,10 @@ Turn a normal USB flash drive into a security key for:
 
 1. **Google sign-in** in Chrome/Edge: drive + PIN (min 6 characters).
 2. **Windows sign-in** for one local account on one PC: drive only, no typing.
+3. **Passwords for any website** in Chrome/Edge/Brave: saved logins on the drive, PIN once per
+   plug-in, filled with one click.
 
-The normal password always keeps working for both. Nothing PlugPass does may ever block it.
+The normal password always keeps working for 1 and 2. Nothing PlugPass does may ever block it.
 
 ## Parts
 
@@ -64,6 +68,88 @@ which phase 1 serves. Google sign-in with it: pending.
   doesn't load third-party providers, so it is always a way back in.
 - Needs a C++ compiler (Visual Studio Build Tools); not installed yet. Decide before phase 4.
 
+### 3. Passwords for any website
+
+**Flow.** Plug in the drive, open a login page, click the PlugPass icon in the username field. The
+first time after plug-in the helper app asks for the PIN (on the PC that set up the drive) or the
+passphrase (on any other PC) in its own window. One saved account fills at
+once; several show a list. After a manual sign-in, PlugPass offers to save (or update) the login.
+
+**Vault on the drive.** A new file `PlugPass\plugpass.ppvault` next to the key file:
+
+- **Works on any PC with PlugPass installed** (decided 2026-11-28). The vault doesn't depend on this
+  PC's `pcSecret`, so it needs its own strong secret: a **passphrase**, set when the vault is created,
+  minimum 12 characters (PlugPass suggests four random words), checked against a list of common
+  passwords.
+- The entries are encrypted under a random 32-byte vault key **V**. The header stores V wrapped twice:
+  1. under the passphrase: PBKDF2-SHA256 (600k minimum, salt) → AES-256-CBC + HMAC. Opens the vault on
+     **any PC**.
+  2. under the master secret the PIN already unlocks: HMAC-SHA256(master, label). Lets **this PC** (the
+     one that set up the drive) open the vault with the PIN, as agreed.
+- Format version 1: header (magic, version, key ID of the drive's key file, both wrapped copies of V,
+  salt, iterations, IV), AES-256-CBC of a JSON list of entries, HMAC-SHA256 over header + ciphertext
+  (encrypt-then-MAC, like `plugpass.ppkey`).
+- **`plugpass.ppkey` does not change**, so existing drives keep working; a drive without a vault file
+  has no saved logins. Changing the PIN leaves the vault alone; changing the passphrase rewrites only
+  its wrapped copy of V.
+- Wrong passphrases don't wipe anything (a copied file can be guessed offline anyway; the passphrase's
+  strength is the protection), but the helper waits longer after each wrong try. 8 wrong PINs still
+  wipe the key file as today; the vault then still opens with the passphrase.
+- **Accepted trade-off:** anyone who copies the drive can try to guess the passphrase offline, on any
+  PC, without limit. A 12+ character passphrase with PBKDF2 600k makes that impractical; a weak one
+  would not, which is why it's checked.
+- Entry: `id`, `origin` (e.g. `https://github.com`), `username`, `password`, `created`, `updated`.
+  The vault is rewritten whole (write to a temp file, flush, rename) so a pulled drive never leaves half
+  a vault; the previous copy is kept as `plugpass.ppvault.bak` until the new one is verified.
+
+**Unlocked until unplug or lock.** Today each request starts a fresh helper process
+(`sendNativeMessage`). Passwords need one long-running helper: the service worker opens a
+`chrome.runtime.connectNative` port (which also keeps the worker alive), the helper keeps the vault
+keys in memory, and forgets them, closing the port, when the drive is removed, the PC is locked, the
+user signs out, or the browser closes. Nothing unlocked is written to disk.
+
+**Extension.** New content script on `https://*/*` in every frame (`all_frames`), isolated world:
+
+- **Frames** (decided 2026-11-28): a login form inside a frame is handled by the content script in
+  that frame, and the origin checked is **that frame's** `sender.origin`, not the address bar's.
+  Sandboxed or opaque frames (`null` origin) and `about:blank`/`data:` frames get nothing. When the
+  frame's site differs from the address bar's, the list says so ("github.com login, inside
+  example.com") before you pick. No fill into a frame that is hidden, tiny, transparent or covered
+  (checked when the icon is clicked, with IntersectionObserver v2 `isVisible` where available). The
+  WebAuthn path stays top-frame only.
+
+- Finds login forms (a visible password field and the text/email field before it) and puts the
+  PlugPass icon in the username field. Only `isTrusted` clicks count.
+- The account list is drawn in an extension page inside an iframe (`web_accessible_resources`), so the
+  page can't read the usernames or fake the list. The page only ever sees the one login you picked,
+  when it's filled.
+- **The origin comes from `sender.origin`**, never from the page. Exact origin match (scheme, host,
+  port); no fill on `http://` pages; no fill into hidden or zero-size fields; never submits the form.
+- Save offer: on submit of a form with a password, the content script sends the username and password
+  to the service worker, which asks the helper. The helper shows "Save this login?" / "Update the saved
+  password?" in its own window, so a page can't click it for you. Nothing is kept if you decline.
+- Permissions grow from `nativeMessaging` to `nativeMessaging` + the `https://*/*` content script.
+  `tests/extension.test.js` pins the exact list.
+
+**Managing logins.** A "Saved logins" window in the helper app (open from the setup window): list,
+search, add, edit, delete, show password (after the PIN). Designed with the `winforms-ui-designer`
+agent.
+
+**Import.** Chrome/Edge/Brave "Export passwords" CSV (`name,url,username,password,note`), read once in
+the helper app; only `https://` URLs are imported, duplicates skipped, a summary shown. PlugPass tells
+you to delete the CSV afterwards; it never deletes files itself.
+
+**Backup.** "Back up logins" writes `PlugPass-backup-<date>.ppbackup` to a folder you choose:
+- The vault entries encrypted under a **recovery code** that PlugPass generates and shows once
+  (24 random characters, in groups, to write down). PBKDF2-SHA256 600k + AES-256-CBC + HMAC, own
+  format version 1.
+- Restore onto a drive that's already set up merges the entries (newest wins per origin + username).
+- The backup holds only website logins; the Google key and Windows sign-in are set up again as today.
+
+**Risks to test first (phase 6):** filling real sites (JavaScript frameworks that ignore a plain
+`value` change; multi-step logins that ask for the username and password on separate pages), and a
+helper that stays alive and reliably notices unplug and lock.
+
 ## Phases
 
 0. **Foundation** (done): repo, lint, tests, pre-commit, CI, security workflows, agent, CLAUDE.md.
@@ -79,17 +165,52 @@ which phase 1 serves. Google sign-in with it: pending.
    without registering it; registered on the real sign-in screen only with the owner's OK.
 5. **Release:** installer/uninstaller, `/security-review`, README for users.
 
+Passwords for any website (section 3), riskiest first:
+
+6. **Spike: fill on real sites.** Content script on `https://*/*`, login-form detection, the icon, the
+   account list iframe, and fill. A long-running helper over `connectNative` that serves a **fake
+   vault from a test folder (test build only)**, asks for the PIN once and drops it on unplug/lock.
+   Proven on a local test page with plain, React-style, two-step and cross-origin-iframe login forms
+   (plus a hidden-iframe and a look-alike-origin page that must get nothing), then on one real site
+   of the owner's choice in a test browser profile. Stop and report if filling or the long-running
+   helper doesn't hold up.
+7. **Vault on the drive:** `plugpass.ppvault` format v1, vault key wrapped by passphrase and by the
+   master secret, passphrase setup and strength check, unlock on another PC, atomic writes,
+   damaged-vault handling, "Saved logins" window (add, edit, delete). Full tests with `--key-dir`,
+   including a pulled-drive-mid-write case and an old drive with no vault file.
+8. **Save after login:** submit detection, "Save / Update this login?" in the helper's own window,
+   several accounts per site. Tests for the origin checks and that nothing is kept on decline.
+9. **Backup, restore and import:** recovery code, `.ppbackup` format v1, restore/merge onto a new
+   drive, Chrome CSV import.
+10. **Release passwords:** `/security-review` (security-auditor agent), UI pass, README and user guide,
+    extension and helper version bump, release zip.
+
 ## Success criteria
 
 - The drive is added as a security key in Google account settings, and signing in to Google with it works.
 - Restarting the PC with the drive in reaches the desktop without typing. Without it, the password works.
 - A copied drive does nothing on another PC, and a copied key file needs the PIN for Google.
+- Passwords: a login saved on a test site and on one of the owner's sites fills with one click; after
+  unplug and replug one PIN unlocks again; two accounts on one site both offered; a login for one site
+  is never offered on another (including look-alike and `http://` origins); a backup restores onto a
+  fresh drive; a drive set up before the vault existed keeps working unchanged.
 - Lint, build and all tests pass on every change; CI is green.
+
+## Open questions (passwords)
+
+1. ~~This PC only, or any PC?~~ Decided 2026-11-28: any PC, with a passphrase (see "Vault on the
+   drive"); the PIN still works on the PC that set up the drive.
+2. ~~Where the account list appears~~ Decided 2026-11-28: in the page, in an extension-owned iframe
+   under the username field.
+3. ~~Sites that log in inside an iframe~~ Decided 2026-11-28: frames are supported from phase 6, with
+   the frame's own origin and the visibility checks above.
 
 ## Boundaries
 
 - **Always:** password fallback; tests use fake drives (`--key-dir`) and `PLUGPASS_HOME` under `tests/out/`.
 - **Ask first:** registering the native host, loading the extension, registering the sign-in tile,
-  touching the owner's real Google account, installing build tools.
-- **Never:** store or log the Windows password, PIN or master secret in plain text; put secrets on a
-  command line; weaken crypto parameters; ship the test build.
+  touching the owner's real Google account, installing build tools, widening the extension's
+  permissions beyond `https://*/*`, using the owner's real sites or saved passwords.
+- **Never:** store or log the Windows password, PIN, master secret, saved passwords or the recovery code
+  in plain text; put secrets on a command line or in a URL; weaken crypto parameters; ship the test
+  build; fill without a trusted click or on a different origin; submit a form for the user.
