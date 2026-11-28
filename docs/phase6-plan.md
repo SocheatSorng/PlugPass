@@ -1,6 +1,6 @@
 # Phase 6 plan: filling logins on real sites (spike)
 
-Status: decisions made 2026-11-28 (see the end); waiting for the owner's OK to build. Spec: [spec.md](spec.md) section 3, phase 6. Intent:
+Status: done 2026-11-28; the owner's real-site test passed (Task 8). Spec: [spec.md](spec.md) section 3, phase 6. Intent:
 [intent/password-manager.md](intent/password-manager.md).
 
 ## What this phase proves
@@ -160,7 +160,13 @@ checks; results recorded in this file.
     named for login) win over a "Create account" button in the same form, so two-step pages like
     Google's, Microsoft's and Amazon's still get the icon; sign-up wording is read only from the form
     and its submit button; looser words tightened (`/author/`, `joint`).
-- Still to do: the Google security-key check.
+- Re-tested by the owner with the reviewed build: Win+L asks for the PIN again: pass. Google sign-in
+  with the PlugPass drive still works: pass.
+
+**Phase 6 result:** both assumptions hold. Filling works on a real site (plain fill, account list,
+nothing submitted), and the helper stays unlocked safely: once per plug-in, forgotten on unplug and on
+any lock, including one the drive's own Windows sign-in ends in under a second. Next: phase 7 (the
+vault on the drive).
 
 ## Risks
 
