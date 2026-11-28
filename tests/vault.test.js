@@ -1,12 +1,13 @@
 // The vault on the drive (phase 7), format v1: PlugPass\plugpass.ppvault. Node runs the test build's
-// vault-* commands (given the vault key V on stdin, as a test stand-in for the wraps of task 2) and
-// checks the file independently with Node's own crypto, both ways: it decrypts what the helper wrote
-// and writes vaults the helper must read or refuse. A folder under tests/out stands in for the drive;
-// all logins are fake.
+// vault-* commands and checks the file independently with Node's own crypto, both ways: it unwraps
+// and decrypts what the helper wrote, and writes vaults the helper must read or refuse. The first
+// stdin line says how to open the vault: "pin:<PIN>" (wrap B, this PC), "passphrase:<text>" (wrap A)
+// or, for vaults Node crafted, "v:<hex>" (the vault key itself). A folder under tests/out stands in
+// for the drive and PLUGPASS_HOME for this PC; PINs, passphrases and logins are fake.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -15,13 +16,20 @@ const exe = fileURLToPath(new URL("../bin/test/PlugPass.exe", import.meta.url));
 const realExe = fileURLToPath(new URL("../bin/PlugPass.exe", import.meta.url));
 const out = fileURLToPath(new URL("./out/node-vault", import.meta.url));
 const home = join(out, "home");
+const otherPc = join(out, "other-pc-home");
 const PIN = "correct-horse-1";
+const PASS = "vault pässphrase for tests";
 
 // Format v1 layout (docs/phase7-plan.md).
 const HEADER = 240;
 const IV = 16;
 const MAC = 32;
 const MAX_FILE = 8 * 1024 * 1024;
+const WRAP_A = 48;
+const WRAP_B = 144;
+const WRAP = 96;
+
+const vk = (v) => `v:${v.toString("hex")}`;
 
 const vaultPath = (root) => join(root, "PlugPass", "plugpass.ppvault");
 const keyPath = (root) => join(root, "PlugPass", "plugpass.ppkey");
@@ -31,13 +39,76 @@ const keysFor = (v) => ({
   mac: hmac(v, "PlugPass vault mac v1"),
 });
 
-function cli(args, lines = [], program = exe) {
+function cli(args, lines = [], program = exe, pcHome = home) {
   const r = spawnSync(program, args, {
     input: lines.map((l) => `${l}\r\n`).join(""),
-    env: { ...process.env, PLUGPASS_HOME: home },
+    env: { ...process.env, PLUGPASS_HOME: pcHome },
     timeout: 60000,
   });
   return { code: r.status, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+const wrapKeys = (base) => ({
+  enc: hmac(base, "PlugPass vault wrap enc v1"),
+  mac: hmac(base, "PlugPass vault wrap mac v1"),
+});
+
+// Node's own unwrapping: IV (16) + AES-256-CBC of V (48) + HMAC-SHA256 over the two (32).
+function unwrap(wrap, base) {
+  const { enc, mac } = wrapKeys(base);
+  assert.deepEqual(hmac(mac, wrap.subarray(0, 64)), wrap.subarray(64, WRAP), "wrap MAC");
+  const d = createDecipheriv("aes-256-cbc", enc, wrap.subarray(0, 16));
+  const v = Buffer.concat([d.update(wrap.subarray(16, 64)), d.final()]);
+  assert.equal(v.length, 32);
+  return v;
+}
+
+const passBase = (buf, pass) =>
+  pbkdf2Sync(
+    Buffer.from(pass.normalize("NFC"), "utf8"),
+    buf.subarray(32, 48),
+    buf.readInt32LE(28),
+    32,
+    "sha256",
+  );
+const unwrapA = (buf, pass = PASS) =>
+  unwrap(buf.subarray(WRAP_A, WRAP_A + WRAP), passBase(buf, pass));
+const unwrapB = (buf, master) =>
+  unwrap(buf.subarray(WRAP_B, WRAP_B + WRAP), hmac(master, "PlugPass vault wrap v1"));
+
+// Node opens the test drive's key file itself (this PC's half via DPAPI, from the test home only)
+// to get the master secret wrap B is made with.
+function nodeMaster(root, pin = PIN, pcHome = home) {
+  const kf = readFileSync(keyPath(root));
+  const keyId = kf.subarray(16, 32).toString("hex");
+  const r = spawnSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect(" +
+        "[IO.File]::ReadAllBytes($env:PP_FILE), [Text.Encoding]::ASCII.GetBytes('PlugPass PC secret v1'), 'CurrentUser'))",
+    ],
+    { env: { ...process.env, PP_FILE: join(pcHome, "keys", `${keyId}.pcsecret`) } },
+  );
+  assert.equal(r.status, 0, r.stderr.toString());
+  const pcSecret = Buffer.from(r.stdout.toString().trim(), "base64");
+  const pinKey = pbkdf2Sync(
+    Buffer.from(pin.normalize("NFC"), "utf8"),
+    kf.subarray(32, 48),
+    kf.readInt32LE(12),
+    32,
+    "sha256",
+  );
+  const k = hmac(pcSecret, pinKey);
+  const d = createDecipheriv(
+    "aes-256-cbc",
+    hmac(k, "PlugPass key file enc v1"),
+    kf.subarray(48, 64),
+  );
+  const plain = Buffer.concat([d.update(kf.subarray(64, kf.length - 32)), d.final()]);
+  return Buffer.from(JSON.parse(plain.toString("utf8")).master, "base64url");
 }
 
 let driveCount = 0;
@@ -50,22 +121,22 @@ function newDrive() {
   return root;
 }
 
+// A drive with a new vault (PIN + passphrase); Node unwraps V from wrap A itself.
 function newVault() {
   const root = newDrive();
-  const v = randomBytes(32);
-  const r = cli(["vault-create", root], [v.toString("hex")]);
+  const r = cli(["vault-create", root], [PIN, PASS]);
   assert.equal(r.code, 0, r.err);
-  return { root, v };
+  return { root, v: unwrapA(readFileSync(vaultPath(root))) };
 }
 
-const list = (root, v) => cli(["vault-list", root], [v.toString("hex")]);
+const list = (root, v) => cli(["vault-list", root], [vk(v)]);
 const entriesOf = (r) => {
   assert.equal(r.code, 0, r.err);
   return JSON.parse(r.out).entries;
 };
 
 function add(root, v, origin, username, password) {
-  const r = cli(["vault-add", root], [v.toString("hex"), origin, username, password]);
+  const r = cli(["vault-add", root], [vk(v), origin, username, password]);
   if (password.length >= 4) {
     assert.ok(!r.out.includes(password) && !r.err.includes(password), "password printed");
   }
@@ -155,12 +226,9 @@ test("round trip: create, add, update, delete, list", () => {
     assert.equal(e.updated, e.created);
   }
 
-  const u = cli(
-    ["vault-update", root],
-    [v.toString("hex"), idA, "https://github.com", "alice2", "new-pw"],
-  );
+  const u = cli(["vault-update", root], [vk(v), idA, "https://github.com", "alice2", "new-pw"]);
   assert.equal(u.code, 0, u.err);
-  const d = cli(["vault-delete", root], [v.toString("hex"), idB]);
+  const d = cli(["vault-delete", root], [vk(v), idB]);
   assert.equal(d.code, 0, d.err);
   entries = entriesOf(list(root, v));
   assert.deepEqual(
@@ -168,11 +236,8 @@ test("round trip: create, add, update, delete, list", () => {
     [[idA, "alice2", "new-pw"]],
   );
 
-  assert.equal(cli(["vault-delete", root], [v.toString("hex"), idB]).code, 7, "unknown id");
-  assert.equal(
-    cli(["vault-update", root], [v.toString("hex"), idB, "https://a.example", "x", "y"]).code,
-    7,
-  );
+  assert.equal(cli(["vault-delete", root], [vk(v), idB]).code, 7, "unknown id");
+  assert.equal(cli(["vault-update", root], [vk(v), idB, "https://a.example", "x", "y"]).code, 7);
 });
 
 test("adding checks the fields and refuses duplicates", () => {
@@ -336,21 +401,196 @@ test("a full vault (5000 logins) refuses another", () => {
 test("creating refuses to overwrite a vault, and needs the drive's key", () => {
   const { root, v } = newVault();
   const before = readFileSync(vaultPath(root));
-  assert.equal(cli(["vault-create", root], [randomBytes(32).toString("hex")]).code, 7);
+  assert.equal(cli(["vault-create", root], [PIN, PASS]).code, 7);
   assert.deepEqual(readFileSync(vaultPath(root)), before);
   assert.equal(entriesOf(list(root, v)).length, 0);
 
   const bare = join(out, "no-key");
   mkdirSync(bare, { recursive: true });
-  assert.equal(cli(["vault-create", bare], [randomBytes(32).toString("hex")]).code, 6);
+  assert.equal(cli(["vault-create", bare], [PIN, PASS]).code, 6);
   assert.ok(!existsSync(vaultPath(bare)));
-  assert.equal(cli(["vault-create", bare], ["not-hex"]).code, 7, "bad vault key input");
+
+  const fresh = newDrive();
+  assert.equal(cli(["vault-create", fresh], ["wrong-pin-1", PASS]).code, 3, "wrong PIN");
+  assert.equal(cli(["vault-create", fresh], [PIN, PASS], exe, otherPc).code, 5, "another PC");
+  for (const bad of ["", "short pass", "x".repeat(1025), "tab\there passphrase"]) {
+    assert.equal(
+      cli(["vault-create", fresh], [PIN, bad]).code,
+      7,
+      `passphrase ${JSON.stringify(bad)}`,
+    );
+  }
+  assert.ok(!existsSync(vaultPath(fresh)));
+  assert.equal(cli(["vault-list", root], ["not-hex"]).code, 7, "bad unlock input");
+});
+
+const open = (root, how, pcHome = home) => cli(["vault-list", root], [how], exe, pcHome);
+
+test("the PIN opens the vault on this PC; on another PC only the passphrase does", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://github.com", "alice", "pw-wraps-1").code, 0);
+  for (const how of [`pin:${PIN}`, `passphrase:${PASS}`]) {
+    const entries = entriesOf(open(root, how));
+    assert.equal(entries[0].password, "pw-wraps-1", how);
+  }
+  assert.equal(open(root, "passphrase:not the passphrase").code, 3, "wrong passphrase");
+  assert.equal(open(root, `passphrase:${PASS.normalize("NFD")}`).code, 0, "normalized (NFC)");
+  assert.equal(open(root, "pin:wrong-pin-1").code, 3, "wrong PIN");
+
+  mkdirSync(otherPc, { recursive: true });
+  assert.equal(open(root, `pin:${PIN}`, otherPc).code, 5, "PIN on another PC");
+  assert.equal(entriesOf(open(root, `passphrase:${PASS}`, otherPc))[0].username, "alice");
+  // Writing works with the passphrase too, and the PIN still opens it afterwards.
+  const r = cli(
+    ["vault-add", root],
+    [`passphrase:${PASS}`, "https://b.example", "bob", "pw-b"],
+    exe,
+    otherPc,
+  );
+  assert.equal(r.code, 0, r.err);
+  assert.equal(entriesOf(open(root, `pin:${PIN}`)).length, 2);
+});
+
+test("Node unwraps both wraps to the same vault key", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://github.com", "alice", "pw-node-wraps").code, 0);
+  const buf = readFileSync(vaultPath(root));
+  const fromB = unwrapB(buf, nodeMaster(root));
+  assert.deepEqual(fromB, v);
+  assert.equal(nodeRead(buf, fromB).entries[0].password, "pw-node-wraps");
+  assert.notDeepEqual(buf.subarray(WRAP_A, WRAP_A + 16), buf.subarray(WRAP_B, WRAP_B + 16), "IVs");
+  // Neither V nor the master secret appears in the file.
+  assert.equal(buf.indexOf(v), -1);
+  assert.equal(buf.indexOf(nodeMaster(root)), -1);
+});
+
+test("the passphrase never appears in the file or the output", () => {
+  const root = newDrive();
+  const outputs = [cli(["vault-create", root], [PIN, PASS])];
+  outputs.push(open(root, `passphrase:${PASS}`));
+  outputs.push(open(root, "passphrase:wrong passphrase here"));
+  outputs.push(cli(["vault-passphrase", root], [`passphrase:${PASS}`, `${PASS} two`]));
+  for (const r of outputs) {
+    assert.ok(!r.out.includes("pässphrase") && !r.err.includes("pässphrase"), r.out + r.err);
+  }
+  const buf = readFileSync(vaultPath(root));
+  for (const enc of ["utf8", "utf16le", "latin1"]) {
+    assert.equal(buf.indexOf(Buffer.from("pässphrase", enc)), -1, enc);
+  }
+});
+
+test("changing the passphrase rewrites only wrap A (and its salt)", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://github.com", "alice", "pw-change").code, 0);
+  const before = readFileSync(vaultPath(root));
+  const NEW = "a brand new passphrase";
+  assert.equal(cli(["vault-passphrase", root], [`pin:${PIN}`, "too short"]).code, 7);
+  assert.deepEqual(readFileSync(vaultPath(root)), before, "a refused passphrase changes nothing");
+  const r = cli(["vault-passphrase", root], [`pin:${PIN}`, NEW]);
+  assert.equal(r.code, 0, r.err);
+  const after = readFileSync(vaultPath(root));
+  assert.deepEqual(
+    after.subarray(0, 32),
+    before.subarray(0, 32),
+    "magic, version, key ID, iterations",
+  );
+  assert.notDeepEqual(after.subarray(32, 48), before.subarray(32, 48), "new salt");
+  assert.notDeepEqual(
+    after.subarray(WRAP_A, WRAP_A + WRAP),
+    before.subarray(WRAP_A, WRAP_A + WRAP),
+  );
+  assert.deepEqual(
+    after.subarray(WRAP_B, WRAP_B + WRAP),
+    before.subarray(WRAP_B, WRAP_B + WRAP),
+    "wrap B",
+  );
+  assert.deepEqual(unwrapA(after, NEW), v, "same vault key");
+  assert.equal(open(root, `passphrase:${PASS}`).code, 3, "old passphrase");
+  assert.equal(entriesOf(open(root, `passphrase:${NEW}`))[0].password, "pw-change");
+  assert.equal(entriesOf(open(root, `pin:${PIN}`)).length, 1);
+});
+
+test("after the key file is wiped the passphrase still opens it, and a new key can be linked", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://github.com", "alice", "pw-wiped").code, 0);
+  for (let i = 1; i <= 8; i++) cli(["unlock-check", root], [`wrong-pin-${i}`]);
+  assert.ok(!existsSync(keyPath(root)), "8 wrong PINs wipe the key file");
+  assert.ok(existsSync(vaultPath(root)), "the vault stays");
+  assert.notEqual(open(root, `pin:${PIN}`).code, 0);
+  assert.equal(entriesOf(open(root, `passphrase:${PASS}`))[0].password, "pw-wiped");
+
+  // A new key (new PIN) on the same drive isn't linked yet: its master didn't make wrap B.
+  const PIN2 = "new-pin-after-wipe";
+  assert.equal(cli(["create-key", root], [PIN2, PIN2]).code, 0);
+  const notLinked = open(root, `pin:${PIN2}`);
+  assert.equal(notLinked.code, 5, notLinked.err);
+  assert.match(notLinked.err, /passphrase/);
+
+  const before = readFileSync(vaultPath(root));
+  assert.equal(cli(["vault-link", root], ["passphrase:wrong passphrase!", PIN2]).code, 3);
+  const r = cli(["vault-link", root], [`passphrase:${PASS}`, PIN2]);
+  assert.equal(r.code, 0, r.err);
+  const after = readFileSync(vaultPath(root));
+  assert.deepEqual(after.subarray(0, 12), before.subarray(0, 12));
+  assert.deepEqual(
+    after.subarray(12, 28),
+    readFileSync(keyPath(root)).subarray(16, 32),
+    "new key ID",
+  );
+  assert.notDeepEqual(after.subarray(12, 28), before.subarray(12, 28));
+  assert.deepEqual(
+    after.subarray(28, WRAP_B),
+    before.subarray(28, WRAP_B),
+    "iterations, salt, wrap A",
+  );
+  assert.notDeepEqual(
+    after.subarray(WRAP_B, WRAP_B + WRAP),
+    before.subarray(WRAP_B, WRAP_B + WRAP),
+  );
+  assert.deepEqual(unwrapB(after, nodeMaster(root, PIN2)), v);
+  assert.equal(entriesOf(open(root, `pin:${PIN2}`))[0].password, "pw-wiped");
+});
+
+test("a vault without wrap B, or with a damaged wrap, is refused", () => {
+  const { root, v } = newVault();
+  const good = readFileSync(vaultPath(root));
+  // Node writes a valid vault whose wrap B is all zero ("none"): the PIN can't open it.
+  const h = Buffer.from(good.subarray(0, HEADER));
+  h.fill(0, WRAP_B, WRAP_B + WRAP);
+  nodeWrite(root, v, { version: 1, entries: [] }, { header: h });
+  assert.equal(open(root, `pin:${PIN}`).code, 5);
+  assert.equal(open(root, `passphrase:${PASS}`).code, 0);
+
+  for (const offset of [
+    WRAP_A + 5,
+    WRAP_A + 40,
+    WRAP_A + 90,
+    WRAP_B + 5,
+    WRAP_B + 40,
+    WRAP_B + 90,
+  ]) {
+    const bad = Buffer.from(good);
+    bad[offset] ^= 0x01;
+    writeFileSync(vaultPath(root), bad);
+    for (const how of [`pin:${PIN}`, `passphrase:${PASS}`]) {
+      const r = open(root, how);
+      assert.notEqual(r.code, 0, `byte ${offset} tampered, opened with ${how.split(":")[0]}`);
+    }
+  }
 });
 
 test("the real build has no vault-* test commands", () => {
   const root = newDrive();
-  for (const cmd of ["vault-create", "vault-list", "vault-add", "vault-update", "vault-delete"]) {
-    assert.equal(cli([cmd, root], [randomBytes(32).toString("hex")], realExe).code, 2, cmd);
+  for (const cmd of [
+    "vault-create",
+    "vault-list",
+    "vault-add",
+    "vault-update",
+    "vault-delete",
+    "vault-passphrase",
+    "vault-link",
+  ]) {
+    assert.equal(cli([cmd, root], [vk(randomBytes(32))], realExe).code, 2, cmd);
   }
   assert.ok(!existsSync(vaultPath(root)));
 });

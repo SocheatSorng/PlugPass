@@ -22,6 +22,8 @@ namespace PlugPass
         NoVault,        // the drive has no vault: no saved logins
         Damaged,        // unreadable, tampered with, or not opened by this vault key
         UnknownVersion, // a format this PlugPass can't read
+        WrongPassphrase,
+        NotLinked,      // wrap B is missing or belongs to another key: only the passphrase opens it
     }
 
     // The saved logins on a USB drive: <drive>\PlugPass\plugpass.ppvault.
@@ -36,7 +38,13 @@ namespace PlugPass
     // V is a random 32-byte vault key; encKey / macKey = HMAC-SHA256(V, label), so V is never used
     // directly. The MAC is checked before anything is decrypted or parsed. Entries JSON:
     //   { "version": 1, "entries": [ { id, origin, username, password, created, updated } ] }
-    // The wraps are filled in by phase 7 task 2; this class works with V itself.
+    //
+    // Each wrap: IV (16), AES-256-CBC of V (48), HMAC-SHA256 over the IV and ciphertext (32), under
+    // encKey / macKey = HMAC-SHA256(base, wrap label), where the base is
+    //   wrap A: PBKDF2-SHA256(passphrase (NFC, UTF-8), salt, iterations, 32)
+    //   wrap B: HMAC-SHA256(master secret, "PlugPass vault wrap v1"); the master only comes out of
+    //           plugpass.ppkey with the PIN on the PC that set the drive up.
+    // A wrap only yields V; the whole-file MAC under V is still checked before anything is decrypted.
     internal sealed class Vault
     {
         internal const string FileName = "plugpass.ppvault";
@@ -56,11 +64,16 @@ namespace PlugPass
         private const int IvLength = 16;
         private const int MacLength = 32;
         private const int MinFileBytes = HeaderLength + IvLength + 16 + MacLength;
+        private const int WrapAOffset = 48;
+        private const int WrapBOffset = 144;
+        private const int WrapLength = 96;
+        internal const int MinPassphraseLength = 12;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("PPVAULT1");
 
         private readonly string _root;
         private byte[] _header;
         private byte[] _body; // IV + ciphertext + MAC, as last read or written
+        private byte[] _v; // the vault key, while unlocked (needed to rewrite a wrap)
         private byte[] _encKey;
         private byte[] _macKey;
 
@@ -94,6 +107,10 @@ namespace PlugPass
             {
                 case VaultStatus.NoVault:
                     return "This drive has no saved logins.";
+                case VaultStatus.WrongPassphrase:
+                    return "That passphrase doesn't open the saved logins on this drive.";
+                case VaultStatus.NotLinked:
+                    return "The saved logins on this drive aren't linked to this drive's PlugPass key. Open them with the passphrase.";
                 case VaultStatus.UnknownVersion:
                     return "The saved logins on this drive use format version " + foundVersion
                         + ", which this PlugPass can't read. Update PlugPass to open them.";
@@ -102,12 +119,40 @@ namespace PlugPass
             }
         }
 
-        // Makes a new, empty vault for the drive whose key has this ID. Refuses to overwrite one.
-        internal static Vault Create(string root, byte[] keyId, byte[] vaultKey)
+        // Null when the passphrase is acceptable; otherwise what's wrong with it, in plain words.
+        // (Phase 7 task 4 adds the common-password check.)
+        internal static string CheckPassphrase(string passphrase)
         {
-            if (keyId == null || keyId.Length != KeyIdLength || vaultKey == null || vaultKey.Length != VaultKeyLength)
+            if (passphrase == null || passphrase.Length < MinPassphraseLength)
             {
-                throw new ArgumentException("Bad key ID or vault key.");
+                return "The passphrase must have at least " + MinPassphraseLength + " characters.";
+            }
+            if (passphrase.Length > MaxField)
+            {
+                return "The passphrase can have at most " + MaxField + " characters.";
+            }
+            foreach (char c in passphrase)
+            {
+                if (char.IsControl(c))
+                {
+                    return "The passphrase can't contain control characters.";
+                }
+            }
+            return null;
+        }
+
+        // Makes a new, empty vault with a random vault key, wrapped under the passphrase (A) and the
+        // master secret of the drive key with this ID (B). Refuses to overwrite one.
+        internal static Vault Create(string root, byte[] keyId, byte[] master, string passphrase)
+        {
+            string problem = CheckPassphrase(passphrase);
+            if (problem != null)
+            {
+                throw new ArgumentException(problem);
+            }
+            if (keyId == null || keyId.Length != KeyIdLength || master == null || master.Length != 32)
+            {
+                throw new ArgumentException("Bad key ID or master secret.");
             }
             if (Exists(root))
             {
@@ -117,11 +162,13 @@ namespace PlugPass
             vault._header = new byte[HeaderLength];
             Buffer.BlockCopy(Magic, 0, vault._header, 0, Magic.Length);
             vault._header[8] = FormatVersion;
-            Buffer.BlockCopy(keyId, 0, vault._header, KeyIdOffset, KeyIdLength);
             Buffer.BlockCopy(BitConverter.GetBytes(Iterations), 0, vault._header, IterationsOffset, 4);
-            Buffer.BlockCopy(KeyFile.Random(16), 0, vault._header, SaltOffset, 16);
-            vault.SetKey(vaultKey);
+            byte[] v = KeyFile.Random(VaultKeyLength);
+            vault.SetKey(v);
+            Clear(v);
             vault.Entries = new List<LoginEntry>();
+            vault.SetPassphraseWrap(passphrase);
+            vault.SetMasterWrap(keyId, master);
             Directory.CreateDirectory(Path.Combine(root, KeyFile.FolderName));
             vault.Save();
             return vault;
@@ -216,14 +263,196 @@ namespace PlugPass
             return VaultStatus.Ok;
         }
 
+        // Opens wrap A with the passphrase (PBKDF2 with the file's salt and iterations), then Unlock.
+        internal VaultStatus UnlockWithPassphrase(string passphrase)
+        {
+            if (passphrase == null || passphrase.Length > MaxField)
+            {
+                return VaultStatus.WrongPassphrase;
+            }
+            byte[] baseKey = PassphraseBase(passphrase);
+            byte[] v = Unwrap(WrapAOffset, baseKey);
+            Clear(baseKey);
+            if (v == null)
+            {
+                return VaultStatus.WrongPassphrase;
+            }
+            VaultStatus status = Unlock(v);
+            Clear(v);
+            return status;
+        }
+
+        // Opens wrap B with the master secret of the drive key with this ID, then Unlock. NotLinked
+        // when the vault has no wrap B or it was made for another key.
+        internal VaultStatus UnlockWithMaster(byte[] keyId, byte[] master)
+        {
+            if (keyId == null || master == null || !Bytes.FixedTimeEquals(keyId, KeyId) || IsZero(_header, WrapBOffset, WrapLength))
+            {
+                return VaultStatus.NotLinked;
+            }
+            byte[] baseKey = MasterBase(master);
+            byte[] v = Unwrap(WrapBOffset, baseKey);
+            Clear(baseKey);
+            if (v == null)
+            {
+                return VaultStatus.Damaged; // the right key, but its wrap doesn't verify
+            }
+            VaultStatus status = Unlock(v);
+            Clear(v);
+            return status;
+        }
+
+        // Rewrites wrap A under a new passphrase (new salt) and saves; wrap B is untouched.
+        internal void ChangePassphrase(string passphrase)
+        {
+            RequireUnlocked();
+            string problem = CheckPassphrase(passphrase);
+            if (problem != null)
+            {
+                throw new ArgumentException(problem);
+            }
+            SetPassphraseWrap(passphrase);
+            Save();
+        }
+
+        // Links the vault to a (new) drive key: rewrites wrap B and the key ID and saves; wrap A is
+        // untouched. Used after a wiped key file was replaced by a new one.
+        internal void LinkKey(byte[] keyId, byte[] master)
+        {
+            RequireUnlocked();
+            if (keyId == null || keyId.Length != KeyIdLength || master == null || master.Length != 32)
+            {
+                throw new ArgumentException("Bad key ID or master secret.");
+            }
+            SetMasterWrap(keyId, master);
+            Save();
+        }
+
         // Forgets the keys and the entries.
         internal void Lock()
         {
+            Clear(_v);
             Clear(_encKey);
             Clear(_macKey);
+            _v = null;
             _encKey = null;
             _macKey = null;
             Entries = null;
+        }
+
+        private void SetPassphraseWrap(string passphrase)
+        {
+            Buffer.BlockCopy(KeyFile.Random(16), 0, _header, SaltOffset, 16);
+            byte[] baseKey = PassphraseBase(passphrase);
+            Buffer.BlockCopy(Wrap(baseKey), 0, _header, WrapAOffset, WrapLength);
+            Clear(baseKey);
+        }
+
+        private void SetMasterWrap(byte[] keyId, byte[] master)
+        {
+            Buffer.BlockCopy(keyId, 0, _header, KeyIdOffset, KeyIdLength);
+            byte[] baseKey = MasterBase(master);
+            Buffer.BlockCopy(Wrap(baseKey), 0, _header, WrapBOffset, WrapLength);
+            Clear(baseKey);
+        }
+
+        private byte[] PassphraseBase(string passphrase)
+        {
+            byte[] p = Bytes.Utf8(passphrase.Normalize(NormalizationForm.FormC));
+            byte[] baseKey = Pbkdf2.DeriveSha256(p, Slice(_header, SaltOffset, 16), BitConverter.ToInt32(_header, IterationsOffset), 32);
+            Clear(p);
+            return baseKey;
+        }
+
+        private static byte[] MasterBase(byte[] master)
+        {
+            using (HMACSHA256 h = new HMACSHA256(master))
+            {
+                return h.ComputeHash(Bytes.Utf8("PlugPass vault wrap v1"));
+            }
+        }
+
+        // V under keys derived from baseKey: IV (16) + AES-256-CBC of V (48) + HMAC over both (32).
+        private byte[] Wrap(byte[] baseKey)
+        {
+            byte[] enc;
+            byte[] mac;
+            WrapKeys(baseKey, out enc, out mac);
+            byte[] iv = KeyFile.Random(IvLength);
+            byte[] ct;
+            using (Aes aes = NewAes(enc, iv))
+            using (ICryptoTransform t = aes.CreateEncryptor())
+            {
+                ct = t.TransformFinalBlock(_v, 0, _v.Length);
+            }
+            byte[] signed = Bytes.Concat(iv, ct);
+            byte[] wrap;
+            using (HMACSHA256 h = new HMACSHA256(mac))
+            {
+                wrap = Bytes.Concat(signed, h.ComputeHash(signed));
+            }
+            Clear(enc);
+            Clear(mac);
+            return wrap;
+        }
+
+        // V from the wrap at offset, or null when its MAC doesn't verify under baseKey.
+        private byte[] Unwrap(int offset, byte[] baseKey)
+        {
+            byte[] enc;
+            byte[] mac;
+            WrapKeys(baseKey, out enc, out mac);
+            try
+            {
+                byte[] signed = Slice(_header, offset, IvLength + 48);
+                using (HMACSHA256 h = new HMACSHA256(mac))
+                {
+                    if (!Bytes.FixedTimeEquals(h.ComputeHash(signed), Slice(_header, offset + IvLength + 48, MacLength)))
+                    {
+                        return null;
+                    }
+                }
+                byte[] v;
+                using (Aes aes = NewAes(enc, Slice(signed, 0, IvLength)))
+                using (ICryptoTransform t = aes.CreateDecryptor())
+                {
+                    v = t.TransformFinalBlock(signed, IvLength, 48);
+                }
+                if (v.Length != VaultKeyLength)
+                {
+                    Clear(v);
+                    return null;
+                }
+                return v;
+            }
+            catch (CryptographicException)
+            {
+                return null;
+            }
+            finally
+            {
+                Clear(enc);
+                Clear(mac);
+            }
+        }
+
+        private static void WrapKeys(byte[] baseKey, out byte[] enc, out byte[] mac)
+        {
+            using (HMACSHA256 h = new HMACSHA256(baseKey))
+            {
+                enc = h.ComputeHash(Bytes.Utf8("PlugPass vault wrap enc v1"));
+                mac = h.ComputeHash(Bytes.Utf8("PlugPass vault wrap mac v1"));
+            }
+        }
+
+        private static bool IsZero(byte[] a, int offset, int count)
+        {
+            int any = 0;
+            for (int i = offset; i < offset + count; i++)
+            {
+                any |= a[i];
+            }
+            return any == 0;
         }
 
         // Null when the login is acceptable; otherwise what's wrong with it, in plain words.
@@ -325,7 +554,7 @@ namespace PlugPass
                 }
                 byte[] iv = KeyFile.Random(IvLength);
                 byte[] ct;
-                using (Aes aes = NewAes(iv))
+                using (Aes aes = NewAes(_encKey, iv))
                 using (ICryptoTransform enc = aes.CreateEncryptor())
                 {
                     ct = enc.TransformFinalBlock(plain, 0, plain.Length);
@@ -343,6 +572,7 @@ namespace PlugPass
         private void SetKey(byte[] vaultKey)
         {
             Lock();
+            _v = (byte[])vaultKey.Clone();
             using (HMACSHA256 h = new HMACSHA256(vaultKey))
             {
                 _encKey = h.ComputeHash(Bytes.Utf8("PlugPass vault enc v1"));
@@ -365,7 +595,7 @@ namespace PlugPass
             {
                 byte[] iv = Slice(_body, 0, IvLength);
                 byte[] ct = Slice(_body, IvLength, _body.Length - IvLength - MacLength);
-                using (Aes aes = NewAes(iv))
+                using (Aes aes = NewAes(_encKey, iv))
                 using (ICryptoTransform dec = aes.CreateDecryptor())
                 {
                     plain = dec.TransformFinalBlock(ct, 0, ct.Length);
@@ -480,12 +710,12 @@ namespace PlugPass
             return null;
         }
 
-        private Aes NewAes(byte[] iv)
+        private static Aes NewAes(byte[] key, byte[] iv)
         {
             Aes aes = new AesCryptoServiceProvider();
             aes.Mode = CipherMode.CBC;
             aes.Padding = PaddingMode.PKCS7;
-            aes.Key = _encKey;
+            aes.Key = key;
             aes.IV = iv;
             return aes;
         }

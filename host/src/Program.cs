@@ -453,37 +453,56 @@ namespace PlugPass
             return code;
         }
 
-        private static readonly string[] VaultCommands = { "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete" };
+        private static readonly string[] VaultCommands =
+        {
+            "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete", "vault-passphrase", "vault-link",
+        };
 
-        // Test build only, until the wraps (phase 7 task 2) exist: the vault key V comes as hex on the
-        // first stdin line; the other fields follow one per line.
-        //   vault-create <dir>                   V
-        //   vault-list <dir>                     V              prints {"vault": bool, "entries": [...]}
-        //   vault-add <dir>                      V, origin, username, password
-        //   vault-update <dir>                   V, id, origin, username, password
-        //   vault-delete <dir>                   V, id
+        // Test build only (the Saved logins window replaces these in task 6). Secrets come on stdin,
+        // one per line, never on the command line. The first line opens the vault: "pin:<PIN>" (the
+        // drive key's master secret, wrap B), "passphrase:<text>" (wrap A) or "v:<hex>" (the vault key
+        // itself, for vaults the tests crafted).
+        //   vault-create <dir>       PIN, passphrase
+        //   vault-list <dir>         open                prints {"vault": bool, "entries": [...]}
+        //   vault-add <dir>          open, origin, username, password
+        //   vault-update <dir>       open, id, origin, username, password
+        //   vault-delete <dir>       open, id
+        //   vault-passphrase <dir>   open, new passphrase
+        //   vault-link <dir>         open, PIN of the drive's current key
         private static int VaultCommand(string command, string root)
         {
-            byte[] v = FromHex(StdIn.ReadLine());
-            if (v == null || v.Length != Vault.VaultKeyLength)
-            {
-                return Fail(7, "Expected the vault key as 64 hex characters.");
-            }
+            KeyFile kf;
+            int code;
             if (command == "vault-create")
             {
-                KeyFile kf = KeyFile.Open(root);
-                if (kf == null)
+                string pin = StdIn.ReadLine();
+                string passphrase = StdIn.ReadLine();
+                string problem = Vault.CheckPassphrase(passphrase);
+                if (problem != null)
                 {
-                    return Fail(6, "No readable PlugPass key on " + root);
+                    return Fail(7, problem);
                 }
                 if (Vault.Exists(root))
                 {
                     return Fail(7, "This drive already has saved logins.");
                 }
-                Vault.Create(root, kf.KeyId, v);
+                code = UnlockDriveKey(root, pin, out kf);
+                if (code != 0)
+                {
+                    return code;
+                }
+                try
+                {
+                    Vault.Create(root, kf.KeyId, kf.Payload.Master, passphrase).Lock();
+                }
+                finally
+                {
+                    Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
+                }
                 Console.WriteLine("Created vault");
                 return 0;
             }
+            string how = StdIn.ReadLine() ?? "";
             VaultStatus status;
             int foundVersion;
             Vault vault = Vault.Load(root, out status, out foundVersion);
@@ -494,16 +513,41 @@ namespace PlugPass
             }
             if (vault != null)
             {
-                status = vault.Unlock(v);
+                code = OpenVault(root, vault, how, out status);
+                if (code != 0)
+                {
+                    return code;
+                }
             }
             if (status != VaultStatus.Ok)
             {
-                return Fail(6, Vault.Describe(status, foundVersion));
+                return Fail(status == VaultStatus.WrongPassphrase ? 3 : status == VaultStatus.NotLinked ? 5 : 6,
+                    Vault.Describe(status, foundVersion));
             }
             try
             {
                 switch (command)
                 {
+                    case "vault-passphrase":
+                        vault.ChangePassphrase(StdIn.ReadLine());
+                        Console.WriteLine("Passphrase changed");
+                        return 0;
+                    case "vault-link":
+                        code = UnlockDriveKey(root, StdIn.ReadLine(), out kf);
+                        if (code != 0)
+                        {
+                            return code;
+                        }
+                        try
+                        {
+                            vault.LinkKey(kf.KeyId, kf.Payload.Master);
+                        }
+                        finally
+                        {
+                            Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
+                        }
+                        Console.WriteLine("Linked to key " + Hex(kf.KeyId));
+                        return 0;
                     case "vault-list":
                         List<object> items = new List<object>();
                         foreach (LoginEntry e in vault.Entries)
@@ -552,8 +596,50 @@ namespace PlugPass
             finally
             {
                 vault.Lock();
-                Array.Clear(v, 0, v.Length);
             }
+        }
+
+        // Unlocks the drive's key file with the PIN (counting the try, as the PIN window does).
+        private static int UnlockDriveKey(string root, string pin, out KeyFile kf)
+        {
+            kf = KeyFile.Open(root);
+            if (kf == null)
+            {
+                return Fail(6, "No readable PlugPass key on " + root);
+            }
+            return UnlockCode(kf.Unlock(pin), kf);
+        }
+
+        // Opens the vault as the "how" line says. A non-zero result is an exit code already reported;
+        // otherwise status says how the vault itself answered.
+        private static int OpenVault(string root, Vault vault, string how, out VaultStatus status)
+        {
+            status = VaultStatus.Damaged;
+            if (how.StartsWith("passphrase:", StringComparison.Ordinal))
+            {
+                status = vault.UnlockWithPassphrase(how.Substring("passphrase:".Length));
+                return 0;
+            }
+            if (how.StartsWith("pin:", StringComparison.Ordinal))
+            {
+                KeyFile kf;
+                int code = UnlockDriveKey(root, how.Substring("pin:".Length), out kf);
+                if (code != 0)
+                {
+                    return code;
+                }
+                status = vault.UnlockWithMaster(kf.KeyId, kf.Payload.Master);
+                Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
+                return 0;
+            }
+            byte[] v = how.StartsWith("v:", StringComparison.Ordinal) ? FromHex(how.Substring(2)) : null;
+            if (v == null || v.Length != Vault.VaultKeyLength)
+            {
+                return Fail(7, "Expected pin:<PIN>, passphrase:<text> or v:<64 hex characters>.");
+            }
+            status = vault.Unlock(v);
+            Array.Clear(v, 0, v.Length);
+            return 0;
         }
 
         // Null for anything that isn't an even number of hex digits.
