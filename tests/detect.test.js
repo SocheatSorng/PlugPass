@@ -87,3 +87,32 @@ test("sign-up and subscribe boxes are never a login step, even on a sign-in page
     assert.deepEqual(detect(EMAIL_ONLY(attrs, button), "https://example.com/login"), [], button);
   }
 });
+
+test("a strong sign-in sign wins over a 'Create account' button in the same form", () => {
+  const step = [{ username: "u", password: null }];
+  // Modelled on Google's identifier page (autocomplete="username webauthn", extra buttons).
+  const google = `<form><input id="u" type="email" autocomplete="username webauthn" />
+    <button type="button">Create account</button><button type="button">Next</button></form>`;
+  assert.deepEqual(detect(google, "https://accounts.example/v3/signin/identifier"), step, "google");
+  // Modelled on Microsoft's: the field is named loginfmt; "Create one!" sits in the form.
+  const microsoft = `<form name="f1"><input id="u" name="loginfmt" type="email" />
+    <button type="button">Create one!</button><input type="submit" value="Next" /></form>`;
+  assert.deepEqual(detect(microsoft), step, "microsoft");
+  // Modelled on Amazon's: the form posts to /ap/signin; a create-account link-button below.
+  const amazon = `<form name="signIn" action="/ap/signin"><input id="u" name="email" type="email" />
+    <input type="submit" value="Continue" /><button type="button">Create your account</button></form>`;
+  assert.deepEqual(detect(amazon), step, "amazon");
+  // A non-submit "Create account" button doesn't rule out "Sign in" on the submit button.
+  assert.deepEqual(
+    detect(`<form><input id="u" name="email" type="email" />
+      <button type="button">Create account</button><button>Sign in</button></form>`),
+    step,
+  );
+});
+
+test("loose words don't count: an /author/ page or a 'joint' form isn't a sign-in sign", () => {
+  assert.deepEqual(detect(EMAIL_ONLY(), "https://example.com/author/alice"), []);
+  assert.deepEqual(detect(EMAIL_ONLY('id="joint-form"', "Log in")), [
+    { username: "u", password: null },
+  ]);
+});

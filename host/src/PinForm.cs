@@ -285,6 +285,12 @@ namespace PlugPass
         {
             Console.Error.WriteLine("pin:" + (q.IsCreate ? "create" : "get") + ":" + q.RpId + ":" + q.TriesLeft
                 + (q.Error == null ? "" : ":" + q.Error));
+            // PLUGPASS_TEST_PIN_DELAY_MS: the "person" takes this long to type (things can happen meanwhile).
+            string delay = Environment.GetEnvironmentVariable("PLUGPASS_TEST_PIN_DELAY_MS");
+            if (!string.IsNullOrEmpty(delay))
+            {
+                System.Threading.Thread.Sleep(int.Parse(delay));
+            }
             PinAnswer a = new PinAnswer();
             a.Decision = _next < _pins.Length ? _answer : Decision.Cancel;
             a.Pin = _next < _pins.Length ? _pins[_next++] : null;

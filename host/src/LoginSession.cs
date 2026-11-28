@@ -28,6 +28,7 @@ namespace PlugPass
         private byte[] _keyId;   // the unlocked drive key's ID; null = locked
         private Timer _watch;
         private SessionEvents _events;
+        private int _locks; // how many times Lock() ran; guarded by _sync
         private int _checking;
 
         internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
@@ -36,11 +37,14 @@ namespace PlugPass
             _isSessionLocked = isSessionLocked;
         }
 
+        // Forgets the unlock, and counts the lock: an unlock that was in progress (PIN window open,
+        // PBKDF2 running) when a lock happened is thrown away instead of kept (EnsureUnlocked).
         internal void Lock()
         {
             lock (_sync)
             {
                 _keyId = null;
+                _locks++;
             }
         }
 
@@ -74,9 +78,9 @@ namespace PlugPass
                 {
                     if (File.Exists(path))
                     {
-                        int code = int.Parse(File.ReadAllText(path).Trim());
+                        string what = File.ReadAllText(path).Trim();
                         File.Delete(path);
-                        _events.TestPost(code);
+                        _events.TestPost(what);
                     }
                 }
                 catch (Exception)
@@ -233,7 +237,18 @@ namespace PlugPass
             {
                 return null;
             }
+            // Without Windows' lock notices PlugPass can't stay unlocked: say so before asking the PIN.
+            if (_events == null || !_events.Registered)
+            {
+                return Error("NotAllowedError",
+                    "PlugPass can't watch for Windows locking, so it won't unlock. Close the browser and try again.");
+            }
             Lock();
+            int locksBefore;
+            lock (_sync)
+            {
+                locksBefore = _locks;
+            }
             using (KeyLock held = KeyLock.Acquire(LockTimeoutMs))
             {
                 if (held == null)
@@ -257,6 +272,12 @@ namespace PlugPass
                 }
                 lock (_sync)
                 {
+                    if (_locks != locksBefore)
+                    {
+                        // Windows was locked (or the drive pulled) while the PIN was being checked.
+                        return Error("NotAllowedError",
+                            "The PC was locked while PlugPass was unlocking. Click the PlugPass icon again.");
+                    }
                     _keyId = (byte[])kf.KeyId.Clone();
                 }
             }

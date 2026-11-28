@@ -147,7 +147,20 @@ checks; results recorded in this file.
 - **Bug 2 (fixed):** Win+L didn't ask for the PIN again. With the drive in, PlugPass's Windows sign-in
   unlocks the PC in under a second, and the 1-second check never saw the lock, so the drive alone
   would have given the passwords. The helper now takes Windows' lock / sign-out / disconnect notices
-  (`SessionEvents`) and doesn't stay unlocked if it can't get them. To re-test: Win+L, Google key.
+  (`SessionEvents`) and doesn't stay unlocked if it can't get them. Re-tested by the owner: Win+L
+  (with the drive signing straight back in) now asks for the PIN again: pass.
+- **Security review of both fixes (security-auditor agent).** Fixed, each with a test:
+  - must-fix: a lock while the PIN was being typed (or PBKDF2 running) was lost, so that unlock
+    survived it; locks are now counted and an unlock that saw one is thrown away;
+  - if the lock-notice window can't register, the helper says so before any PIN window (registration
+    is retried for about 30 s) instead of asking the PIN and failing;
+  - another program can't close the lock-notice window; if it's destroyed anyway, or its message
+    loop dies, the helper locks and stops counting as registered;
+  - detection: strong sign-in signs (autocomplete="username", a sign-in form action/name/id, a field
+    named for login) win over a "Create account" button in the same form, so two-step pages like
+    Google's, Microsoft's and Amazon's still get the icon; sign-up wording is read only from the form
+    and its submit button; looser words tightened (`/author/`, `joint`).
+- Still to do: the Google security-key check.
 
 ## Risks
 

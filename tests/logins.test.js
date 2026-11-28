@@ -245,12 +245,12 @@ test("spike-add-login refuses bad origins and empty fields", () => {
 });
 
 // A live port: requests are answered one at a time, so the test can change the world in between.
-function openPort({ pins = [PIN, PIN], extra = [], root = drive } = {}) {
+function openPort({ pins = [PIN, PIN], extra = [], root = drive, env = {} } = {}) {
   const child = spawn(
     exe,
     [EXT, "--auto-approve", "--no-drive-scan", "--key-dir", root, ...extra],
     {
-      env: { ...process.env, PLUGPASS_HOME: home, PLUGPASS_TEST_PIN: pins.join("|") },
+      env: { ...process.env, PLUGPASS_HOME: home, PLUGPASS_TEST_PIN: pins.join("|"), ...env },
     },
   );
   ports.push(child);
@@ -379,6 +379,42 @@ test("other session notices (unlock, sign-in, reconnect) don't forget the unlock
   }
   assert.equal((await port.ask(list())).accounts.length, 2);
   assert.equal(port.pinAsks(), 1);
+  await port.close();
+});
+
+test("a lock while the PIN is being typed throws that unlock away", async () => {
+  const port = openPort({ extra: sessionEvents(), env: { PLUGPASS_TEST_PIN_DELAY_MS: "2500" } });
+  const pending = port.ask(list()); // PIN window open for 2.5 s
+  for (let i = 0; i < 50 && port.pinAsks() === 0; i++) {
+    await pause(50);
+  }
+  await postSessionChange(7); // Win+L, and the drive signs straight back in
+  const reply = await pending;
+  assert.equal(reply.status, "error");
+  assert.equal(reply.accounts, undefined);
+  assert.match(reply.message, /locked while PlugPass was unlocking/);
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 2);
+  await port.close();
+});
+
+test("without Windows' lock notices the helper never unlocks, and says why without a PIN", async () => {
+  const port = openPort({ extra: ["--test-no-session-events"] });
+  const reply = await port.ask(list());
+  assert.equal(reply.status, "error");
+  assert.match(reply.message, /can't watch for Windows locking/);
+  assert.equal(port.pinAsks(), 0);
+  await port.close();
+});
+
+test("another program can't close the lock-notice window", async () => {
+  const port = openPort({ extra: sessionEvents() });
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  await postSessionChange("close"); // WM_CLOSE, as any program on the desktop could send
+  assert.equal((await port.ask(list())).accounts.length, 2); // still unlocked: window alive
+  await postSessionChange(7); // and still hears the lock
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 2);
   await port.close();
 });
 
