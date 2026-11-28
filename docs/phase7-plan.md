@@ -1,0 +1,180 @@
+# Phase 7 plan: the vault on the drive
+
+Status: planned 2026-11-28; waiting for the owner's decisions (see the end) and OK to build.
+Spec: [spec.md](spec.md) section 3 ("Vault on the drive", "Managing logins"), phase 7. Builds on
+phase 6 ([phase6-plan.md](phase6-plan.md)), whose fill, account list, session and lock handling stay
+as they are; only where the logins come from changes.
+
+## What this phase delivers
+
+Saved logins move from the temporary file on this PC (`spike-logins.bin`) to an encrypted vault on the
+drive, `PlugPass\plugpass.ppvault`:
+
+- **This PC (the one that set up the drive):** the PIN opens it, as in phase 6.
+- **Any other PC with PlugPass installed:** a passphrase (12+ characters) opens it.
+- A "Saved logins" window in the helper app to add, edit, delete and look up logins.
+- `plugpass.ppkey` doesn't change: drives set up before phase 7 keep working, and a drive without a
+  vault simply has no saved logins.
+
+**Riskiest first:** the file format and its crypto (a mistake here loses or leaks every password) and
+writing safely to a drive that can be pulled at any moment. Tasks 1-3 prove those before any window
+is built. Stop and report if either doesn't hold up.
+
+## Design
+
+**File** `plugpass.ppvault`, format version 1 (little-endian), encrypt-then-MAC like `plugpass.ppkey`:
+
+| Offset | Field |
+|---|---|
+| 0 | `"PPVAULT1"` magic (8) |
+| 8 | format version = 1 (1), reserved (3) |
+| 12 | key ID of the drive's `plugpass.ppkey` (16): which master secret wrap B belongs to |
+| 28 | passphrase PBKDF2 iterations (4), salt (16) |
+| 48 | wrap A: V wrapped under the passphrase (IV 16 + AES-256-CBC of V 48 + HMAC 32) |
+| 144 | wrap B: V wrapped under the master secret (same layout; all zero = none) |
+| 240 | IV (16), then AES-256-CBC of the JSON entries under V, then HMAC-SHA256 (32) over everything before it |
+
+- **V** is a random 32-byte vault key. Entries are encrypted under keys derived from it
+  (`encKey`/`macKey` = HMAC-SHA256(V, label)), so V itself is never used directly.
+- **Wrap A** uses PBKDF2-SHA256(passphrase, salt, 600k minimum), then HMAC labels → AES key + MAC key.
+- **Wrap B** uses HMAC-SHA256(master, "PlugPass vault wrap v1"), then the same labels. The master
+  secret only comes out of `plugpass.ppkey` with the PIN on this PC, so wrap B is useless elsewhere.
+- **Entries** are JSON: `{version: 1, entries: [{id, origin, username, password, created, updated}]}`.
+  Size limits, as for the key file: 1024 characters per field, 5000 entries, 8 MB file.
+- **Writing:** write `plugpass.ppvault.tmp`, flush to the device (write-through), read it back and
+  verify the MAC, keep the old file as `plugpass.ppvault.bak`, then rename. Opening checks the main
+  file and falls back to `.bak` (with a notice) if the main one is damaged.
+- **Locking:** the helper process behind the browser and the Saved logins window can both write. All
+  writes take the existing key lock, and every write re-reads the vault first, so neither overwrites
+  the other's change.
+- **Wrong passphrase:** nothing is wiped. The helper waits longer after each wrong try (1, 2, 4 … 30 s).
+- **After 8 wrong PINs wipe the key file,** the vault still opens with the passphrase. Then, on this
+  PC, the helper offers to link the new key (new PIN) by rewriting wrap B.
+
+**Unlock in the helper** (replaces the spike store in `LoginSession`):
+
+1. A key file that this PC can open: the PIN window, as today. The master secret opens wrap B.
+2. Otherwise (another PC, or a wiped key): the new passphrase window (the helper's own window, never
+   the page). The passphrase opens wrap A.
+3. The session rules from phase 6 stay: unlocked once per plug-in; forgotten on unplug, lock, sign-out
+   or when the browser closes; nothing unlocked written to disk. V is cleared from memory on lock.
+
+## Tasks
+
+Each task: tests first, then code; lint, build and tests after each; one commit per task.
+Correctness of the format is also checked independently: a Node test reads the vault file the C#
+helper writes, with Node's own crypto, given the test passphrase and master.
+
+### Task 1: vault format v1 (`host/src/Vault.cs`)
+Create, open with V, read and write entries; magic, version and size checks; HMAC verified before
+anything is decrypted.
+- Accept:
+  - round trip;
+  - every byte region tampered with fails;
+  - an unknown version is refused, with a clear message;
+  - truncated or oversized files are refused;
+  - a drive with no vault means "no saved logins";
+  - the Node cross-check decrypts the entries.
+- Files: `host/src/Vault.cs`, `host/src/Program.cs` (test-build `vault-*` commands for the tests),
+  `tests/vault.test.js`. Size: M.
+
+### Task 2: the two wraps
+Wrap V under the passphrase (A) and under the master secret (B). Changing the passphrase rewrites
+only wrap A; linking a new key rewrites only wrap B and the key ID.
+- Accept:
+  - the PIN opens the vault on "this PC";
+  - with a different `PLUGPASS_HOME` (another PC), only the passphrase does;
+  - after the key file is wiped, the passphrase still opens it;
+  - the Node cross-check unwraps both;
+  - the passphrase never appears in the file, the output or the command line.
+- Files: `host/src/Vault.cs`, `tests/vault.test.js`. Size: M.
+
+### Task 3: safe writes and damaged vaults
+- Accept:
+  - a test-build hook cuts a write off at several points (as if the drive were pulled): the vault then
+    still opens with either the old or the new entries, never neither;
+  - a damaged main file falls back to `.bak` with a notice;
+  - both damaged: a clear error, and nothing is overwritten;
+  - two writers at once: neither change is lost.
+- Files: `host/src/Vault.cs`, `tests/vault.test.js`. Size: M.
+
+### Checkpoint A: format proven
+Lint, build, all tests; security review (security-auditor agent) of the format, wraps and writes;
+fix all must-fix items with tests.
+
+### Task 4: passphrase rules and suggestion
+12+ characters, checked against a list of common passwords (decision 1); "Suggest" makes four random
+words with the system's secure random generator.
+- Accept: tests for too short, common, repeated characters, and suggestion entropy/format.
+- Files: `host/src/Passphrase.cs` (new), a word list and common-password list under `host/data/`,
+  `build.ps1` (embed them), `tests/vault.test.js`. Size: S-M.
+
+### Task 5: the helper serves the vault
+`LoginSession` reads the vault instead of the spike store. It unlocks with the PIN (wrap B) or the new
+passphrase window (wrap A), with the wrong-passphrase back-off, and clears V on lock. The spike store,
+`spike-add-login` and the release guard's spike check are removed. The spike file is handled as in
+decision 2.
+- Accept:
+  - all phase 6 session tests pass against the vault;
+  - another-PC tests use the passphrase;
+  - the back-off timing;
+  - nothing unlocked is written to disk;
+  - `SpikeLogins.cs` is gone.
+- Files: `host/src/LoginSession.cs`, `host/src/PassphraseForm.cs` (new), `host/src/PinForm.cs`,
+  `host/src/Program.cs`, remove `host/src/SpikeLogins.cs` and `host/src/SpikeAddLoginForm.cs`,
+  `tests/logins.test.js`. Size: M-L (split if it grows).
+
+### Task 6: create the vault and the Saved logins window
+The setup window gets a **Saved logins…** button.
+- **No vault yet:** create it. You set a passphrase (typed twice, or "Suggest"), and PlugPass shows it
+  once to write down.
+- **With a vault:** the Saved logins window, unlocked with the PIN or passphrase. List and search by
+  site, add, edit, delete (with a confirm), and show a password (hidden until clicked).
+- Both windows are designed with the `winforms-ui-designer` agent, using fake data.
+- Accept: tests drive the add, edit and delete logic through test-build commands; screenshots at
+  normal and large scale.
+- Files: `host/src/SetupForm.cs`, `host/src/SavedLoginsForm.cs` (new), `host/src/PassphraseForm.cs`,
+  `tests/vault.test.js`. Size: M-L.
+
+### Checkpoint B: ready for the owner's test
+Lint, build, all tests; security review of tasks 4-6 (PIN and passphrase handling, native host); UI
+pass; `docs/phase7-manual-test.md`.
+
+### Task 7: owner's real test (you, with my steps)
+On your real drive and normal browser profile, after reinstalling:
+1. Create the vault and set a passphrase.
+2. Check the phase 6 test logins (decision 2).
+3. Fill on GitHub from the vault.
+4. Add, edit and delete a login in the window.
+5. Open the vault "on another PC" (decision 3) with the passphrase and fill there.
+6. Change the PIN: the vault still opens.
+7. Pull the drive while saving.
+8. Win+L.
+
+I check results read-only, and the results are recorded in this file.
+
+## Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| A format or crypto mistake leaks or loses passwords | High | Tasks 1-3 first; Node cross-check; tamper tests; security review at checkpoint A |
+| A drive pulled mid-write corrupts the vault | High | Temp + write-through + verify + `.bak`; cut-off tests at several points |
+| A weak passphrase on a copied drive is guessed offline | High | 12+ characters, common-password list, suggested random words; PBKDF2 600k |
+| Two windows write at once and one change is lost | Med | Key lock around every write; re-read before write; test |
+| The passphrase is forgotten and the key file is wiped | Med | Shown once at setup to write down; phase 9 adds the recovery-code backup |
+| The vault file grows the drive's attack surface (a planted file) | Med | MAC checked before parsing; size and count limits; iteration cap like the key file |
+
+## Decisions for the owner
+
+1. **Common-password check:** *Recommended:* bundle a list of the 10,000 most common passwords (a
+   few dozen KB; from SecLists, MIT licence) plus the EFF short word list for "Suggest" (CC BY 3.0,
+   credited in the README). *Or:* rules only (length 12+, not one repeated character, not the site or
+   username), with no bundled lists.
+2. **Your phase 6 test logins:** *Recommended:* when the vault is created, move the logins from
+   `spike-logins.bin` into it (after you confirm), then delete that file. *Or:* delete the file without
+   moving anything (you re-add GitHub by hand).
+3. **"Another PC" for your test:** *Recommended:* a second Windows account on this PC. It has its own
+   DPAPI keys, so to PlugPass it is a different PC; you install PlugPass there for that account. *Or:*
+   a real second PC.
+4. **Showing the passphrase at setup:** *Recommended:* shown once on screen to write down, with a
+   "Copy" button that clears the clipboard after 60 seconds. *Or:* shown once, no copy button.
