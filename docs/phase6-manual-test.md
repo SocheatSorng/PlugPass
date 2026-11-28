@@ -29,18 +29,68 @@ Then open `brave://extensions` and click the **reload** arrow on PlugPass (it lo
 
 ## 2. Add test logins
 
+### 2a. Pick the site
+
+Pick one site where you know your password and the login form is on a normal page: GitHub, Reddit or
+a forum account work well. **Don't** use Google (PlugPass's security-key path already handles
+Google sign-in), your bank, or a site that signs you in through "Continue with Google/Apple" only.
+
+### 2b. Find the site's exact origin
+
+PlugPass matches the site **exactly** (scheme + full host name + port). `https://github.com` and
+`https://www.github.com` count as different sites, and so does a separate login host such as
+`https://login.example.com`. So copy it from the real login page:
+
+1. In Brave, open the site's **login page** (the one with the username and password boxes), not its
+   home page.
+2. Click once in the address bar so it shows the full address, for example
+   `https://github.com/login?return_to=...`.
+3. The origin is everything before the first `/` after the host name: here `https://github.com`.
+   Keep `www.` or a `:port` if the address has them; drop the path, `?` and `#` parts.
+
+If the login boxes sit inside a frame from another site, the origin is the frame's site; if you're
+unsure, pick a different site for this test.
+
+### 2c. Add the two logins
+
+The drive doesn't need to be plugged in for this, and no PIN is asked. In PowerShell:
+
 ```powershell
 & "$env:LOCALAPPDATA\Programs\PlugPass\PlugPass.exe" spike-add-login
 ```
 
-In the window, add:
+A small window, **PlugPass (test login)**, opens with three boxes: **Site** (already holding
+`https://`), **Username** and **Password** (shown as dots).
 
-1. The site you chose, exactly as the address bar shows its origin, for example
-   `https://github.com` (no path), with your real username and password.
-2. A second, made-up account for the same site (for example `test-second@example.com` / `nothing`),
-   so the account list appears.
+1. **Your real account:**
+   - Site: the origin from 2b, for example `https://github.com`.
+   - Username: exactly what you type into that site's username box (some sites want the email,
+     some the user name).
+   - Password: your password for that site. You type it here, in PlugPass's own window; it never
+     goes on a command line.
+   - Click **Save login** (or press Enter). A green line appears:
+     `Saved for https://github.com. Add another, or close.` The Username and Password boxes empty;
+     Site stays filled.
+2. **A made-up second account** for the same site, so the account list appears:
+   - Leave Site as it is.
+   - Username: `test-second@example.com`, Password: `nothing`.
+   - Click **Save login** again; the same green line appears.
+3. Click **Close**.
 
-Click **Save login** after each, then **Close**.
+If a red line appears instead:
+
+| Message | What to do |
+|---|---|
+| `The site must be an https origin, like https://example.com (no path).` | Remove the path, `?` or `#` part; the site must start with `https://`. |
+| `Username and password can't be empty or longer than 1024 characters.` | Fill in both boxes. |
+| `The saved test logins can't be read; nothing was changed.` | The test file is damaged: delete `%LOCALAPPDATA%\PlugPass\spike-logins.bin` and add the logins again. |
+
+Good to know:
+
+- Saving the same site and username again replaces that login (to fix a typo in the password).
+- The window can't show or delete saved logins. To start over, close it and delete
+  `%LOCALAPPDATA%\PlugPass\spike-logins.bin`.
+- The file is encrypted with your Windows account (DPAPI); other Windows users on this PC can't read it.
 
 ## 3. Fill
 
