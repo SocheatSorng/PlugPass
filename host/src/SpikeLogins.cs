@@ -6,16 +6,6 @@ using System.Text;
 
 namespace PlugPass
 {
-    internal sealed class LoginEntry
-    {
-        internal string Id;        // random, hex
-        internal string Origin;    // "https://host[:port]", exactly as the browser reports it
-        internal string Username;
-        internal string Password;
-        internal string Created;   // ISO 8601 UTC
-        internal string Updated;
-    }
-
     // PHASE 6 SPIKE ONLY: saved logins in <DataDir>\spike-logins.bin, DPAPI (current user), so the
     // fill path can be tested before the vault exists on the drive. Phase 7 replaces this with
     // plugpass.ppvault and deletes this file and class.

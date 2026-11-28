@@ -8,14 +8,19 @@ namespace PlugPass
     // arrays object[]. These helpers return null/false for anything of the wrong shape.
     internal static class Json
     {
-        internal static Dictionary<string, object> Parse(string json)
+        // maxLength (characters) defaults to the serializer's own 2,097,152; longer input throws.
+        internal static Dictionary<string, object> Parse(string json, int maxLength = 2097152)
         {
-            return new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+            JavaScriptSerializer s = new JavaScriptSerializer();
+            s.MaxJsonLength = maxLength;
+            return s.DeserializeObject(json) as Dictionary<string, object>;
         }
 
-        internal static string Write(object value)
+        internal static string Write(object value, int maxLength = 2097152)
         {
-            return new JavaScriptSerializer().Serialize(value);
+            JavaScriptSerializer s = new JavaScriptSerializer();
+            s.MaxJsonLength = maxLength;
+            return s.Serialize(value);
         }
 
         internal static Dictionary<string, object> Map(Dictionary<string, object> d, string key)

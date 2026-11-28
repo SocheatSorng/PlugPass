@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace PlugPass
@@ -144,6 +145,10 @@ namespace PlugPass
             if (args.Length == 2 && args[0] == "unlock-check")
             {
                 return Locked(delegate { return UnlockCheck(args[1]); });
+            }
+            if (args.Length == 2 && Array.IndexOf(VaultCommands, args[0]) >= 0)
+            {
+                return Locked(delegate { return VaultCommand(args[0], args[1]); });
             }
 #endif
             Console.Error.WriteLine("Usage: PlugPass [setup] | version | install [--quiet] | uninstall [--quiet] | "
@@ -446,6 +451,147 @@ namespace PlugPass
                 Console.WriteLine("ok passkeys " + kf.Payload.Passkeys.Count + " counter " + kf.Payload.Counter);
             }
             return code;
+        }
+
+        private static readonly string[] VaultCommands = { "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete" };
+
+        // Test build only, until the wraps (phase 7 task 2) exist: the vault key V comes as hex on the
+        // first stdin line; the other fields follow one per line.
+        //   vault-create <dir>                   V
+        //   vault-list <dir>                     V              prints {"vault": bool, "entries": [...]}
+        //   vault-add <dir>                      V, origin, username, password
+        //   vault-update <dir>                   V, id, origin, username, password
+        //   vault-delete <dir>                   V, id
+        private static int VaultCommand(string command, string root)
+        {
+            byte[] v = FromHex(StdIn.ReadLine());
+            if (v == null || v.Length != Vault.VaultKeyLength)
+            {
+                return Fail(7, "Expected the vault key as 64 hex characters.");
+            }
+            if (command == "vault-create")
+            {
+                KeyFile kf = KeyFile.Open(root);
+                if (kf == null)
+                {
+                    return Fail(6, "No readable PlugPass key on " + root);
+                }
+                if (Vault.Exists(root))
+                {
+                    return Fail(7, "This drive already has saved logins.");
+                }
+                Vault.Create(root, kf.KeyId, v);
+                Console.WriteLine("Created vault");
+                return 0;
+            }
+            VaultStatus status;
+            int foundVersion;
+            Vault vault = Vault.Load(root, out status, out foundVersion);
+            if (status == VaultStatus.NoVault && command == "vault-list")
+            {
+                Console.WriteLine("{\"vault\":false,\"entries\":[]}");
+                return 0;
+            }
+            if (vault != null)
+            {
+                status = vault.Unlock(v);
+            }
+            if (status != VaultStatus.Ok)
+            {
+                return Fail(6, Vault.Describe(status, foundVersion));
+            }
+            try
+            {
+                switch (command)
+                {
+                    case "vault-list":
+                        List<object> items = new List<object>();
+                        foreach (LoginEntry e in vault.Entries)
+                        {
+                            Dictionary<string, object> m = new Dictionary<string, object>();
+                            m["id"] = e.Id;
+                            m["origin"] = e.Origin;
+                            m["username"] = e.Username;
+                            m["password"] = e.Password;
+                            m["created"] = e.Created;
+                            m["updated"] = e.Updated;
+                            items.Add(m);
+                        }
+                        Dictionary<string, object> doc = new Dictionary<string, object>();
+                        doc["vault"] = true;
+                        doc["entries"] = items;
+                        byte[] json = new System.Text.UTF8Encoding(false).GetBytes(Json.Write(doc, Vault.MaxFileBytes) + "\r\n");
+                        using (Stream stdout = Console.OpenStandardOutput())
+                        {
+                            stdout.Write(json, 0, json.Length); // UTF-8, not the console's code page
+                        }
+                        return 0;
+                    case "vault-add":
+                        Console.WriteLine("Saved login " + vault.Add(StdIn.ReadLine(), StdIn.ReadLine(), StdIn.ReadLine()));
+                        return 0;
+                    case "vault-update":
+                        if (!vault.Update(StdIn.ReadLine(), StdIn.ReadLine(), StdIn.ReadLine(), StdIn.ReadLine()))
+                        {
+                            return Fail(7, "No saved login with that id.");
+                        }
+                        Console.WriteLine("Updated");
+                        return 0;
+                    default:
+                        if (!vault.Remove(StdIn.ReadLine()))
+                        {
+                            return Fail(7, "No saved login with that id.");
+                        }
+                        Console.WriteLine("Deleted");
+                        return 0;
+                }
+            }
+            catch (ArgumentException ex)
+            {
+                return Fail(7, ex.Message);
+            }
+            finally
+            {
+                vault.Lock();
+                Array.Clear(v, 0, v.Length);
+            }
+        }
+
+        // Null for anything that isn't an even number of hex digits.
+        private static byte[] FromHex(string s)
+        {
+            if (s == null || s.Length % 2 != 0)
+            {
+                return null;
+            }
+            byte[] b = new byte[s.Length / 2];
+            for (int i = 0; i < b.Length; i++)
+            {
+                int hi = HexDigit(s[2 * i]);
+                int lo = HexDigit(s[2 * i + 1]);
+                if (hi < 0 || lo < 0)
+                {
+                    return null;
+                }
+                b[i] = (byte)(hi * 16 + lo);
+            }
+            return b;
+        }
+
+        private static int HexDigit(char c)
+        {
+            if (c >= '0' && c <= '9')
+            {
+                return c - '0';
+            }
+            if (c >= 'a' && c <= 'f')
+            {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F')
+            {
+                return c - 'A' + 10;
+            }
+            return -1;
         }
 #endif
 
