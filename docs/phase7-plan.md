@@ -1,6 +1,6 @@
 # Phase 7 plan: the vault on the drive
 
-Status: planned 2026-11-28; waiting for the owner's decisions (see the end) and OK to build.
+Status: planned 2026-11-28; decisions made (see the end); waiting for the owner's OK to build.
 Spec: [spec.md](spec.md) section 3 ("Vault on the drive", "Managing logins"), phase 7. Builds on
 phase 6 ([phase6-plan.md](phase6-plan.md)), whose fill, account list, session and lock handling stay
 as they are; only where the logins come from changes.
@@ -178,3 +178,9 @@ I check results read-only, and the results are recorded in this file.
    a real second PC.
 4. **Showing the passphrase at setup:** *Recommended:* shown once on screen to write down, with a
    "Copy" button that clears the clipboard after 60 seconds. *Or:* shown once, no copy button.
+
+**Decided 2026-11-28:**
+1. Bundled lists: common passwords (SecLists, MIT) and the EFF short word list (CC BY 3.0, credited).
+2. Move the phase 6 logins into the vault after the owner confirms, then delete `spike-logins.bin`.
+3. Use a second Windows account on this PC as "another PC".
+4. Show the passphrase once, with a Copy button that clears the clipboard after 60 seconds.
