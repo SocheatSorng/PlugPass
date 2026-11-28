@@ -135,6 +135,20 @@ load the extension, add one test login and one login for a real site of your cho
 site, pull the drive and check the PIN is asked again, Win+L and check again. I verify with read-only
 checks; results recorded in this file.
 
+**Results so far (2026-11-28, github.com, Brave, normal profile):**
+- Icon on the real login page; "No saved login" with no PIN window before anything was saved: pass.
+- One login: PIN window on the icon click, then both fields filled, nothing submitted; GitHub accepted
+  the password (went on to its own email-code step, where PlugPass showed no icon): pass.
+- Two logins: the account list under the field; picking the second filled both fields: pass.
+- Unplug and re-plug the drive: PIN asked again: pass.
+- Read-only check: `spike-logins.bin` holds no readable username, site name or JSON: pass.
+- **Bug 1 (fixed, 9b99617):** the icon appeared in github.com's home-page sign-up email box. A lone
+  email box now needs a sign-in sign and never counts with a sign-up sign.
+- **Bug 2 (fixed):** Win+L didn't ask for the PIN again. With the drive in, PlugPass's Windows sign-in
+  unlocks the PC in under a second, and the 1-second check never saw the lock, so the drive alone
+  would have given the passwords. The helper now takes Windows' lock / sign-out / disconnect notices
+  (`SessionEvents`) and doesn't stay unlocked if it can't get them. To re-test: Win+L, Google key.
+
 ## Risks
 
 | Risk | Impact | Mitigation |

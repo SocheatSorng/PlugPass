@@ -19,6 +19,13 @@ namespace PlugPass
             // Lives as long as this port; forgotten on exit.
             LoginSession logins = new LoginSession(delegate { return Drives.FindKeyRoot(args); }, SessionLockCheck(args));
             logins.StartWatching();
+#if TESTHOOKS
+            string sessionEventFile = Drives.Option(args, "--test-session-event-file");
+            if (sessionEventFile != null)
+            {
+                logins.TestSessionEventsFrom(sessionEventFile);
+            }
+#endif
             while (true)
             {
                 byte[] lengthBytes = ReadExact(input, 4);

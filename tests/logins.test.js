@@ -340,6 +340,48 @@ test("locking the PC forgets the unlock", async () => {
   await port.close();
 });
 
+// Windows' session-change message (WM_WTSSESSION_CHANGE), posted by the test build to the helper's
+// own notification window, the same way Windows delivers it.
+async function postSessionChange(code) {
+  const file = join(out, "session-event.txt");
+  writeFileSync(file, String(code));
+  for (let i = 0; i < 50 && existsSync(file); i++) {
+    await pause(100); // the helper takes the file when it posts the message
+  }
+  assert.ok(!existsSync(file), "the test build didn't pick up the session event");
+  await pause(300);
+}
+const sessionEvents = () => ["--test-session-event-file", join(out, "session-event.txt")];
+
+test("a lock too short for the 1-second check still forgets the unlock (drive sign-in)", async () => {
+  // Found in the owner's test: with the drive in, PlugPass's Windows sign-in unlocks the PC in under
+  // a second after Win+L, and the 1-second check never saw the lock. Windows' lock notice must do it.
+  for (const [code, what] of [
+    [7, "lock"],
+    [6, "sign-out"],
+    [2, "console disconnect"],
+    [4, "remote disconnect"],
+  ]) {
+    const port = openPort({ extra: sessionEvents() });
+    assert.equal((await port.ask(list())).accounts.length, 2);
+    await postSessionChange(code); // the PC is unlocked again by the time anyone asks
+    assert.equal((await port.ask(list())).accounts.length, 2);
+    assert.equal(port.pinAsks(), 2, what);
+    await port.close();
+  }
+});
+
+test("other session notices (unlock, sign-in, reconnect) don't forget the unlock", async () => {
+  const port = openPort({ extra: sessionEvents() });
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  for (const code of [1, 3, 5, 8]) {
+    await postSessionChange(code);
+  }
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 1);
+  await port.close();
+});
+
 test("nothing unlocked is written to disk", async () => {
   const port = openPort();
   const id = (await port.ask(list())).accounts.find((a) => a.username === "alice@example.com").id;

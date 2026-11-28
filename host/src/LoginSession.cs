@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -26,6 +27,7 @@ namespace PlugPass
         private readonly Func<bool> _isSessionLocked;
         private byte[] _keyId;   // the unlocked drive key's ID; null = locked
         private Timer _watch;
+        private SessionEvents _events;
         private int _checking;
 
         internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
@@ -50,13 +52,42 @@ namespace PlugPass
             }
         }
 
-        // Every second while unlocked: forget the unlock if the key drive is gone (or is another
-        // drive), or if Windows is locked. Pulling and re-plugging the same drive therefore asks for
-        // the PIN again. Every reply also re-checks both (StillUnlocked); the tick is the backstop.
+        // Windows' own lock / sign-out / disconnect notices forget the unlock the moment they happen
+        // (SessionEvents), however short the lock. On top of that, every second while unlocked: forget
+        // the unlock if the key drive is gone (or is another drive), or if Windows is locked. Pulling
+        // and re-plugging the same drive therefore asks for the PIN again. Every reply also re-checks
+        // (StillUnlocked).
         internal void StartWatching()
         {
+            _events = SessionEvents.Start(Lock);
             _watch = new Timer(delegate { Check(); }, null, WatchMs, WatchMs);
         }
+
+#if TESTHOOKS
+        // Test build only: when this file appears, post the session notice it holds (a number) to the
+        // notification window, then delete the file.
+        internal void TestSessionEventsFrom(string path)
+        {
+            _testEvents = new Timer(delegate
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        int code = int.Parse(File.ReadAllText(path).Trim());
+                        File.Delete(path);
+                        _events.TestPost(code);
+                    }
+                }
+                catch (Exception)
+                {
+                    // retried on the next tick
+                }
+            }, null, 50, 50);
+        }
+
+        private Timer _testEvents;
+#endif
 
         private void Check()
         {
@@ -82,7 +113,8 @@ namespace PlugPass
         private bool StillUnlocked()
         {
             byte[] current = UnlockedKeyId();
-            if (current == null)
+            // Without Windows' lock notices a short lock could go unseen: then never stay unlocked.
+            if (current == null || _events == null || !_events.Registered)
             {
                 return false;
             }
