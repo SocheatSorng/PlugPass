@@ -76,6 +76,10 @@ namespace PlugPass
             }
             if (args.Length == 1 && args[0] == "spike-add-login")
             {
+                return SpikeAddLoginForm.Run();
+            }
+            if (args.Length == 2 && args[0] == "spike-add-login" && args[1] == "--stdin")
+            {
                 return SpikeAddLogin();
             }
             if (args.Length == 2 && args[0] == "key-info")
@@ -135,7 +139,7 @@ namespace PlugPass
             }
 #endif
             Console.Error.WriteLine("Usage: PlugPass [setup] | version | install [--quiet] | uninstall [--quiet] | "
-                + "create-key <drive> | change-pin <drive> | key-info <drive>");
+                + "create-key <drive> | change-pin <drive> | key-info <drive> | spike-add-login [--stdin]");
             return 2;
         }
 
@@ -151,15 +155,10 @@ namespace PlugPass
             string origin = StdIn.ReadLine();
             string username = StdIn.ReadLine();
             string password = StdIn.ReadLine();
-            if (!LoginSession.IsFillOrigin(origin))
+            string problem = SpikeAddLoginForm.Check(origin, username, password);
+            if (problem != null)
             {
-                return Fail(7, "The site must be an https origin, like https://example.com (no path).");
-            }
-            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password)
-                || username.Length > SpikeLogins.MaxField || password.Length > SpikeLogins.MaxField)
-            {
-                return Fail(7, "Username and password can't be empty or longer than "
-                    + SpikeLogins.MaxField + " characters.");
+                return Fail(7, problem);
             }
             string id = SpikeLogins.Add(origin, username, password);
             if (id == null)

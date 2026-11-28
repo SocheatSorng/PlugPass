@@ -69,7 +69,7 @@ const list = (origin = SITE, seq = 1) => ({ type: "logins.list", origin, seq });
 const fill = (login, origin = SITE, seq = 2) => ({ type: "logins.fill", origin, login, seq });
 
 function addLogin(origin, username, password) {
-  const r = cli(["spike-add-login"], [origin, username, password]);
+  const r = cli(["spike-add-login", "--stdin"], [origin, username, password]);
   assert.equal(r.code, 0, r.err);
   assert.ok(!r.out.includes(password) && !r.err.includes(password), "password printed");
 }
@@ -236,7 +236,7 @@ test("spike-add-login refuses bad origins and empty fields", () => {
     [SITE, "", "p"],
     [SITE, "u", ""],
   ]) {
-    const r = cli(["spike-add-login"], lines);
+    const r = cli(["spike-add-login", "--stdin"], lines);
     assert.notEqual(r.code, 0, lines.join(" "));
   }
 });
