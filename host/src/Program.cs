@@ -30,6 +30,14 @@ namespace PlugPass
                 {
                     return Fail(6, "Another PlugPass window is still open.");
                 }
+#if TESTHOOKS
+                // Lets tests hold KeyLock for a while, to check that others wait for it.
+                string hold = Environment.GetEnvironmentVariable("PLUGPASS_TEST_HOLD_LOCK_MS");
+                if (!string.IsNullOrEmpty(hold))
+                {
+                    System.Threading.Thread.Sleep(int.Parse(hold));
+                }
+#endif
                 try
                 {
                     return command();

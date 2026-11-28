@@ -16,8 +16,9 @@ namespace PlugPass
         {
             Stream input = Console.OpenStandardInput();
             Stream output = Console.OpenStandardOutput();
-            LoginSession logins = new LoginSession(); // lives as long as this port; forgotten on exit
-            logins.StartWatching(delegate { return Drives.FindKeyRoot(args); }, SessionLockCheck(args));
+            // Lives as long as this port; forgotten on exit.
+            LoginSession logins = new LoginSession(delegate { return Drives.FindKeyRoot(args); }, SessionLockCheck(args));
+            logins.StartWatching();
             while (true)
             {
                 byte[] lengthBytes = ReadExact(input, 4);
@@ -61,7 +62,7 @@ namespace PlugPass
                 string type = Json.Str(req, "type");
                 if (type != null && type.StartsWith(LoginSession.Prefix, StringComparison.Ordinal))
                 {
-                    return logins.Handle(req, prompt, findDrive);
+                    return logins.Handle(req, prompt);
                 }
                 return Authenticator.Handle(req, prompt, findDrive);
             }

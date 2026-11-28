@@ -22,20 +22,16 @@ namespace PlugPass
         internal const int WatchMs = 1000;
 
         private readonly object _sync = new object();
+        private readonly Func<string> _findDrive;
+        private readonly Func<bool> _isSessionLocked;
         private byte[] _keyId;   // the unlocked drive key's ID; null = locked
-        private int _generation; // bumped by every Lock(), so an unlock that raced with one is dropped
         private Timer _watch;
         private int _checking;
 
-        internal bool IsUnlocked
+        internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
         {
-            get
-            {
-                lock (_sync)
-                {
-                    return _keyId != null;
-                }
-            }
+            _findDrive = findDrive;
+            _isSessionLocked = isSessionLocked;
         }
 
         internal void Lock()
@@ -43,19 +39,26 @@ namespace PlugPass
             lock (_sync)
             {
                 _keyId = null;
-                _generation++;
+            }
+        }
+
+        private byte[] UnlockedKeyId()
+        {
+            lock (_sync)
+            {
+                return _keyId;
             }
         }
 
         // Every second while unlocked: forget the unlock if the key drive is gone (or is another
         // drive), or if Windows is locked. Pulling and re-plugging the same drive therefore asks for
-        // the PIN again.
-        internal void StartWatching(Func<string> findDrive, Func<bool> isSessionLocked)
+        // the PIN again. Every reply also re-checks both (StillUnlocked); the tick is the backstop.
+        internal void StartWatching()
         {
-            _watch = new Timer(delegate { Check(findDrive, isSessionLocked); }, null, WatchMs, WatchMs);
+            _watch = new Timer(delegate { Check(); }, null, WatchMs, WatchMs);
         }
 
-        private void Check(Func<string> findDrive, Func<bool> isSessionLocked)
+        private void Check()
         {
             if (Interlocked.Exchange(ref _checking, 1) == 1)
             {
@@ -63,27 +66,7 @@ namespace PlugPass
             }
             try
             {
-                byte[] current;
-                lock (_sync)
-                {
-                    current = _keyId;
-                }
-                if (current == null)
-                {
-                    return;
-                }
-                bool keep = false;
-                try
-                {
-                    string root = findDrive();
-                    KeyFile kf = root == null ? null : KeyFile.Open(root);
-                    keep = kf != null && Bytes.FixedTimeEquals(kf.KeyId, current) && !isSessionLocked();
-                }
-                catch (Exception)
-                {
-                    keep = false; // when in doubt, lock
-                }
-                if (!keep)
+                if (UnlockedKeyId() != null && !StillUnlocked())
                 {
                     Lock();
                 }
@@ -94,9 +77,30 @@ namespace PlugPass
             }
         }
 
-        internal Dictionary<string, object> Handle(Dictionary<string, object> req, IPinPrompt prompt, Func<string> findDrive)
+        // The unlocked key's drive is plugged in and Windows isn't locked. Reads the key file without
+        // KeyLock: a half-written file only makes this answer false (locks), never true.
+        private bool StillUnlocked()
         {
-            Dictionary<string, object> reply = HandleInner(req, prompt, findDrive);
+            byte[] current = UnlockedKeyId();
+            if (current == null)
+            {
+                return false;
+            }
+            try
+            {
+                string root = _findDrive();
+                KeyFile kf = root == null ? null : KeyFile.Open(root);
+                return kf != null && Bytes.FixedTimeEquals(kf.KeyId, current) && !_isSessionLocked();
+            }
+            catch (Exception)
+            {
+                return false; // when in doubt, lock
+            }
+        }
+
+        internal Dictionary<string, object> Handle(Dictionary<string, object> req, IPinPrompt prompt)
+        {
+            Dictionary<string, object> reply = HandleInner(req, prompt);
             object seq;
             if (req.TryGetValue("seq", out seq) && seq is int)
             {
@@ -105,7 +109,7 @@ namespace PlugPass
             return reply;
         }
 
-        private Dictionary<string, object> HandleInner(Dictionary<string, object> req, IPinPrompt prompt, Func<string> findDrive)
+        private Dictionary<string, object> HandleInner(Dictionary<string, object> req, IPinPrompt prompt)
         {
             string type = Json.Str(req, "type");
             if (type == "logins.lock")
@@ -122,93 +126,107 @@ namespace PlugPass
             {
                 return Error("SecurityError", "PlugPass fills logins only on secure (https) pages.");
             }
-            Dictionary<string, object> error = EnsureUnlocked(origin, prompt, findDrive);
-            if (error != null)
-            {
-                return error;
-            }
-            List<LoginEntry> logins = SpikeLogins.Load();
+            List<LoginEntry> logins = SpikeLogins.Load(origin); // this origin's logins only
             if (logins == null)
             {
                 return Error("NotReadableError", "The saved logins can't be read.");
             }
-            if (type == "logins.list")
-            {
-                List<object> accounts = new List<object>();
-                foreach (LoginEntry e in logins)
-                {
-                    if (string.Equals(e.Origin, origin, StringComparison.Ordinal))
-                    {
-                        Dictionary<string, object> a = new Dictionary<string, object>();
-                        a["id"] = e.Id;
-                        a["username"] = e.Username;
-                        accounts.Add(a);
-                    }
-                }
-                Dictionary<string, object> r = Ok();
-                r["accounts"] = accounts;
-                return r;
-            }
             string id = Json.Str(req, "login");
+            LoginEntry chosen = null;
             foreach (LoginEntry e in logins)
             {
-                if (id != null && e.Id == id && string.Equals(e.Origin, origin, StringComparison.Ordinal))
+                if (id != null && e.Id == id)
                 {
-                    Dictionary<string, object> r = Ok();
-                    r["username"] = e.Username;
-                    r["password"] = e.Password;
-                    return r;
+                    chosen = e;
                 }
             }
-            return Error("NotFoundError", "No saved login for this site.");
-        }
-
-        // Unlocked and the same drive still there: nothing to ask. Otherwise the PIN, once.
-        private Dictionary<string, object> EnsureUnlocked(string origin, IPinPrompt prompt, Func<string> findDrive)
-        {
-            Dictionary<string, object> error;
-            KeyFile kf = Authenticator.FindKey(findDrive, out error);
-            if (kf == null)
+            // Nothing saved for this site: say so without asking for the PIN, so pages can't make the
+            // PIN window pop up where PlugPass has nothing to offer.
+            if (type == "logins.list" && logins.Count == 0)
+            {
+                return Accounts(logins);
+            }
+            if (type == "logins.fill" && chosen == null)
+            {
+                return Error("NotFoundError", "No saved login for this site.");
+            }
+            Dictionary<string, object> error = EnsureUnlocked(origin, prompt);
+            if (error != null)
+            {
+                return error;
+            }
+            // Re-check right before answering: the drive may have been swapped or Windows locked
+            // while the PIN window was open, or since the last tick.
+            if (!StillUnlocked())
             {
                 Lock();
-                return Error("NotAllowedError", (string)error["message"]);
+                return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
             }
-            byte[] current;
-            int generation;
-            lock (_sync)
+            if (type == "logins.list")
             {
-                current = _keyId;
-                generation = _generation;
+                return Accounts(logins);
             }
-            if (current != null && Bytes.FixedTimeEquals(current, kf.KeyId))
+            Dictionary<string, object> r = Ok();
+            r["username"] = chosen.Username;
+            r["password"] = chosen.Password;
+            return r;
+        }
+
+        private static Dictionary<string, object> Accounts(List<LoginEntry> logins)
+        {
+            List<object> accounts = new List<object>();
+            foreach (LoginEntry e in logins)
+            {
+                Dictionary<string, object> a = new Dictionary<string, object>();
+                a["id"] = e.Id;
+                a["username"] = e.Username;
+                accounts.Add(a);
+            }
+            Dictionary<string, object> r = Ok();
+            r["accounts"] = accounts;
+            return r;
+        }
+
+        // Unlocked and the same drive still there: nothing to ask. Otherwise the PIN, once. The key
+        // file is read only while holding KeyLock, because unlocking writes it back (wrong-PIN count):
+        // a copy read before the lock could undo another window's change (new PIN, new passkey).
+        private Dictionary<string, object> EnsureUnlocked(string origin, IPinPrompt prompt)
+        {
+            if (_isSessionLocked())
+            {
+                Lock();
+                return Error("NotAllowedError", "Unlock Windows first.");
+            }
+            if (StillUnlocked())
             {
                 return null;
             }
             Lock();
-            generation++;
             using (KeyLock held = KeyLock.Acquire(LockTimeoutMs))
             {
                 if (held == null)
                 {
                     return Error("NotAllowedError", "Another PlugPass window is still open.");
                 }
+                Dictionary<string, object> error;
+                KeyFile kf = Authenticator.FindKey(_findDrive, out error);
+                if (kf == null)
+                {
+                    return Error("NotAllowedError", (string)error["message"]);
+                }
                 string host = new Uri(origin).Host;
                 if (!Authenticator.UnlockWithPin(kf, false, host, prompt, out error))
                 {
                     return Error("NotAllowedError", (string)error["message"]);
                 }
-            }
-            if (kf.Payload != null && kf.Payload.Master != null)
-            {
-                Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length); // the spike doesn't need it
-            }
-            lock (_sync)
-            {
-                if (_generation != generation)
+                if (kf.Payload != null && kf.Payload.Master != null)
                 {
-                    return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
+                    Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length); // the spike doesn't need it
                 }
-                _keyId = (byte[])kf.KeyId.Clone();
+                lock (_sync)
+                {
+                    _keyId = (byte[])kf.KeyId.Clone();
+                }
             }
             return null;
         }
@@ -249,12 +267,12 @@ namespace PlugPass
     }
 
     // Is this Windows session locked (lock screen)? WTSQuerySessionInformation(WTSSessionInfoEx):
-    // SessionFlags 0 = WTS_SESSIONSTATE_LOCK. Unknown answers count as "not locked"; the drive check
-    // still applies.
+    // SessionFlags 1 = WTS_SESSIONSTATE_UNLOCK (Windows 8 and later). Anything else, or a failed call,
+    // counts as locked ("when in doubt, lock").
     internal static class WindowsSession
     {
         private const int WTSSessionInfoEx = 25;
-        private const int SessionStateLock = 0;
+        private const int SessionStateUnlock = 1;
 
         [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool WTSQuerySessionInformationW(IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
@@ -268,14 +286,16 @@ namespace PlugPass
             int bytes;
             if (!WTSQuerySessionInformationW(IntPtr.Zero, -1, WTSSessionInfoEx, out buffer, out bytes))
             {
-                return false;
+                return true; // can't tell: count as locked (costs at most an extra PIN)
             }
             try
             {
                 // WTSINFOEXW: Level (4), padding (4: the union holds LARGE_INTEGERs, so it is 8-byte
                 // aligned on 32- and 64-bit), then WTSINFOEX_LEVEL1_W: SessionId (4) at 8, SessionState
                 // (4) at 12, SessionFlags (4) at 16. Checked on Windows 10 22H2.
-                return bytes >= 20 && Marshal.ReadInt32(buffer, 0) == 1 && Marshal.ReadInt32(buffer, 16) == SessionStateLock;
+                // Only an explicit "unlocked" counts as unlocked; lock (0), unknown (-1) or an
+                // unexpected layout count as locked.
+                return !(bytes >= 20 && Marshal.ReadInt32(buffer, 0) == 1 && Marshal.ReadInt32(buffer, 16) == SessionStateUnlock);
             }
             finally
             {

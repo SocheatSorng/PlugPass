@@ -64,6 +64,18 @@ versioned (`version: 1`), under `PLUGPASS_HOME` in tests.
 ### Checkpoint A: helper done
 Lint, build, all tests; `/security-review` of the helper changes (native host, PIN, session).
 
+**Result (2026-11-28, security-auditor agent):** origin matching held up. Fixed, each with a test:
+- must-fix: the key file was read before taking KeyLock, so an unlock could write back a stale copy
+  (undoing a PIN change, a new passkey or the wrong-PIN count);
+- the drive and the lock screen are now re-checked right before every reply (not only every second);
+- the lock-screen check fails closed (a failed or unknown answer counts as locked);
+- no PIN window for a site with no saved logins;
+- only the requested origin's logins are decrypted into memory;
+- a release guard test: the version can't move past 0.3 while the spike store exists.
+
+Left as is for the spike: with two PlugPass drives plugged in at once, the watcher may see the other
+one and lock (safe direction).
+
 ### Task 4: find login fields
 Pure function: given a document, returns the username + password fields of each login form, including
 username-only pages (two-step) and forms with no `<form>` element. Skips hidden, disabled, zero-size

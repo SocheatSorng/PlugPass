@@ -167,6 +167,9 @@ test("test build only: http://localhost and http://127.0.0.1 pages count as thei
   assert.deepEqual(replies[1].accounts, []);
 });
 
+// The only test that runs the REAL build as a native host. The real build ignores PLUGPASS_HOME and
+// --key-dir, so this is safe only because the origin is refused before any store, drive or PIN prompt
+// is touched; the test also checks that no PIN prompt was shown.
 test("the real build refuses http://localhost (checked before any drive is looked at)", () => {
   const realExe = fileURLToPath(new URL("../bin/PlugPass.exe", import.meta.url));
   const r = spawnSync(realExe, [EXT], {
@@ -242,10 +245,10 @@ test("spike-add-login refuses bad origins and empty fields", () => {
 });
 
 // A live port: requests are answered one at a time, so the test can change the world in between.
-function openPort({ pins = [PIN, PIN], extra = [] } = {}) {
+function openPort({ pins = [PIN, PIN], extra = [], root = drive } = {}) {
   const child = spawn(
     exe,
-    [EXT, "--auto-approve", "--no-drive-scan", "--key-dir", drive, ...extra],
+    [EXT, "--auto-approve", "--no-drive-scan", "--key-dir", root, ...extra],
     {
       env: { ...process.env, PLUGPASS_HOME: home, PLUGPASS_TEST_PIN: pins.join("|") },
     },
@@ -352,5 +355,56 @@ test("nothing unlocked is written to disk", async () => {
       assert.ok(!raw.includes(Buffer.from("alice-pass-1", enc)), `password in ${f}`);
       assert.ok(!raw.includes(Buffer.from(PIN, enc)), `PIN in ${f}`);
     }
+  }
+});
+
+test("no saved login for a site: an empty list, and no PIN window", () => {
+  const { replies, log } = session([list("https://nothing-saved.example")]);
+  assert.deepEqual(replies[0].accounts, []);
+  assert.equal(pinAsks(log), 0);
+});
+
+test("a locked PC is checked on every reply, not only by the 1-second watcher", async () => {
+  const flag = join(out, "locked-now.flag");
+  const port = openPort({ extra: ["--test-lock-flag", flag] });
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  writeFileSync(flag, "");
+  const locked = await port.ask(list()); // straight away, before the next tick
+  assert.equal(locked.status, "error");
+  assert.equal(locked.accounts, undefined);
+  rmSync(flag);
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 2);
+  await port.close();
+});
+
+test("the key file is read only after the key lock: a PIN changed meanwhile isn't undone", async () => {
+  const root = join(out, "drive-race");
+  mkdirSync(root, { recursive: true });
+  assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  const NEW = "new-pin-2468";
+  // Another PlugPass window holds the key lock for 3 s, then changes the PIN.
+  const changing = spawn(exe, ["change-pin", root], {
+    env: { ...process.env, PLUGPASS_HOME: home, PLUGPASS_TEST_HOLD_LOCK_MS: "3000" },
+  });
+  changing.stdin.end(`${PIN}\r\n${NEW}\r\n${NEW}\r\n`);
+  const changed = new Promise((resolve) => changing.on("close", resolve));
+  await pause(800);
+  const port = openPort({ root, pins: [NEW] });
+  const reply = await port.ask(list());
+  assert.equal(await changed, 0);
+  assert.equal(reply.status, "ok", JSON.stringify(reply));
+  assert.equal(port.pinAsks(), 1);
+  await port.close();
+  // The new PIN still works afterwards: the unlock didn't write back an old copy of the key file.
+  const check = cli(["unlock-check", root], [NEW]);
+  assert.equal(check.code, 0, check.err);
+});
+
+test("release guard: the spike store must be gone before the version moves past 0.3", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const spike = new URL("../host/src/SpikeLogins.cs", import.meta.url);
+  if (existsSync(spike)) {
+    assert.match(pkg.version, /^0\.3\./, "phase 7 must replace SpikeLogins.cs before a release");
   }
 });

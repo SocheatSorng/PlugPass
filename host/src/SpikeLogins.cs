@@ -35,7 +35,8 @@ namespace PlugPass
         }
 
         // Empty list when there is no file yet; null when it can't be read (damaged, another user).
-        internal static List<LoginEntry> Load()
+        // With onlyOrigin, only that origin's logins are kept (other sites' passwords aren't held).
+        internal static List<LoginEntry> Load(string onlyOrigin = null)
         {
             string path = FilePath;
             if (!File.Exists(path))
@@ -75,7 +76,10 @@ namespace PlugPass
                     {
                         return null;
                     }
-                    list.Add(e);
+                    if (onlyOrigin == null || string.Equals(e.Origin, onlyOrigin, StringComparison.Ordinal))
+                    {
+                        list.Add(e);
+                    }
                 }
                 return list;
             }
