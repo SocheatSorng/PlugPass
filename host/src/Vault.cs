@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -90,14 +91,27 @@ namespace PlugPass
         // Set after a successful Unlock (or Create); null while locked.
         internal List<LoginEntry> Entries { get; private set; }
 
+        // True when Open had to use the backup because the main file was missing or damaged. The
+        // next save replaces the main file and keeps the backup as it is.
+        internal bool FromBackup { get; private set; }
+
+        internal const string BackupNotice = "The saved logins file on this drive was damaged, so PlugPass opened its backup copy. "
+            + "The most recent change may be missing.";
+
         internal static string PathFor(string root)
         {
             return Path.Combine(Path.Combine(root, KeyFile.FolderName), FileName);
         }
 
+        internal static string BackupPathFor(string root)
+        {
+            return PathFor(root) + ".bak";
+        }
+
+        // True when the drive has a vault (its main file, or only the backup after a cut-off save).
         internal static bool Exists(string root)
         {
-            return File.Exists(PathFor(root));
+            return File.Exists(PathFor(root)) || File.Exists(BackupPathFor(root));
         }
 
         // A plain-words message for a status other than Ok.
@@ -174,11 +188,11 @@ namespace PlugPass
             return vault;
         }
 
-        // Reads the file and checks its structure (no key needed). Null unless status is Ok;
+        // Reads one file and checks its structure (no key needed). Null unless status is Ok;
         // foundVersion is the file's version byte when status is UnknownVersion.
-        internal static Vault Load(string root, out VaultStatus status, out int foundVersion)
+        private static Vault LoadFile(string root, string path, out VaultStatus status, out int foundVersion)
         {
-            byte[] all = ReadChecked(PathFor(root), out status, out foundVersion);
+            byte[] all = ReadChecked(path, out status, out foundVersion);
             if (all == null)
             {
                 return null;
@@ -187,6 +201,47 @@ namespace PlugPass
             vault._header = Slice(all, 0, HeaderLength);
             vault._body = Slice(all, HeaderLength, all.Length - HeaderLength);
             return vault;
+        }
+
+        // Opens the vault: reads the main file and unlocks it with "unlock" (one of the Unlock*
+        // methods). Only when the main file is missing or damaged does it try the backup the last
+        // save kept (FromBackup is then set). A wrong passphrase, a vault that isn't linked or a newer
+        // format never falls back. Null unless status is Ok. Call while holding KeyLock.
+        internal static Vault Open(string root, Func<Vault, VaultStatus> unlock, out VaultStatus status, out int foundVersion)
+        {
+            Vault main = LoadFile(root, PathFor(root), out status, out foundVersion);
+            if (main != null)
+            {
+                status = unlock(main);
+                if (status != VaultStatus.Damaged)
+                {
+                    return status == VaultStatus.Ok ? main : null;
+                }
+            }
+            else if (status != VaultStatus.NoVault && status != VaultStatus.Damaged)
+            {
+                return null; // a newer format: the older backup must not replace it
+            }
+            VaultStatus mainStatus = status;
+            VaultStatus bakStatus;
+            int bakVersion;
+            Vault bak = LoadFile(root, BackupPathFor(root), out bakStatus, out bakVersion);
+            if (bak == null)
+            {
+                status = mainStatus == VaultStatus.NoVault && bakStatus != VaultStatus.NoVault ? VaultStatus.Damaged : mainStatus;
+                return null;
+            }
+            status = unlock(bak);
+            if (status == VaultStatus.Ok)
+            {
+                bak.FromBackup = true;
+                return bak;
+            }
+            if (mainStatus == VaultStatus.Damaged)
+            {
+                status = VaultStatus.Damaged;
+            }
+            return null;
         }
 
         private static byte[] ReadChecked(string path, out VaultStatus status, out int foundVersion)
@@ -306,6 +361,7 @@ namespace PlugPass
         internal void ChangePassphrase(string passphrase)
         {
             RequireUnlocked();
+            Reload(); // keep what another window saved since this one opened
             string problem = CheckPassphrase(passphrase);
             if (problem != null)
             {
@@ -313,6 +369,7 @@ namespace PlugPass
             }
             SetPassphraseWrap(passphrase);
             Save();
+            RewrapBackup(); // so the old passphrase opens neither file
         }
 
         // Links the vault to a (new) drive key: rewrites wrap B and the key ID and saves; wrap A is
@@ -320,12 +377,126 @@ namespace PlugPass
         internal void LinkKey(byte[] keyId, byte[] master)
         {
             RequireUnlocked();
+            Reload(); // keep what another window saved since this one opened
             if (keyId == null || keyId.Length != KeyIdLength || master == null || master.Length != 32)
             {
                 throw new ArgumentException("Bad key ID or master secret.");
             }
             SetMasterWrap(keyId, master);
             Save();
+            RewrapBackup();
+        }
+
+        // Re-reads the vault from the drive with the vault key already in memory, so a change another
+        // process saved since this one opened is kept, not overwritten. Call while holding KeyLock.
+        // IOException when the vault can no longer be read with this key (damaged, or replaced).
+        private void Reload()
+        {
+            byte[] v = (byte[])_v.Clone();
+            VaultStatus status;
+            int foundVersion;
+            Vault fresh = Open(_root, delegate(Vault x) { return x.Unlock(v); }, out status, out foundVersion);
+            Clear(v);
+            if (fresh == null)
+            {
+                throw new IOException(Describe(status, foundVersion) + " Nothing was saved.");
+            }
+            _header = fresh._header;
+            _body = fresh._body;
+            Entries = fresh.Entries;
+            FromBackup = fresh.FromBackup;
+            fresh.Lock();
+        }
+
+        // After a save that changed a wrap, the backup gets the same new file, so the old wrap (and an
+        // old passphrase) opens nothing on the drive.
+        private void RewrapBackup()
+        {
+            DriveFile.Replace(BackupPathFor(_root), Bytes.Concat(_header, _body), "the saved logins backup");
+        }
+
+        // The safe save: write a temp file through to the drive and read it back; keep the current
+        // main file as the backup; then move the temp file in. A drive pulled out at any point leaves
+        // the old logins (main file, or the backup) or the new ones. When this vault came from the
+        // backup, the damaged main file is replaced and the good backup kept.
+        private void WriteFile(byte[] all)
+        {
+            string path = PathFor(_root);
+            string temp = path + ".tmp";
+            TestPartialTemp(temp, all);
+            DriveFile.WriteNew(temp, all);
+            TestCorruptTemp(temp);
+            TestCut("temp-written");
+            if (!ReadsBack(temp, all.Length))
+            {
+                DriveFile.DeleteQuietly(temp);
+                throw new IOException("The saved logins didn't read back correctly from the drive; nothing was changed.");
+            }
+            if (!FromBackup && File.Exists(path))
+            {
+                DriveFile.Move(path, BackupPathFor(_root), "the saved logins backup");
+                TestCut("backup-made");
+            }
+            DriveFile.Move(temp, path, "the saved logins");
+            TestCut("saved");
+            FromBackup = false;
+        }
+
+        // The temp file as read from the drive: the right length and a MAC that verifies.
+        private bool ReadsBack(string temp, int length)
+        {
+            byte[] back;
+            try
+            {
+                back = File.ReadAllBytes(temp);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            if (back.Length != length || back.Length < MinFileBytes)
+            {
+                return false;
+            }
+            return Bytes.FixedTimeEquals(Slice(back, back.Length - MacLength, MacLength), Mac(Slice(back, 0, back.Length - MacLength)));
+        }
+
+        // Test build only: PLUGPASS_TEST_CUT_WRITE=<point> ends the process there, as if the drive were
+        // pulled out; PLUGPASS_TEST_CORRUPT_TEMP=1 damages the temp file before it is read back.
+        [Conditional("TESTHOOKS")]
+        private static void TestCut(string point)
+        {
+#if TESTHOOKS
+            if (Environment.GetEnvironmentVariable("PLUGPASS_TEST_CUT_WRITE") == point)
+            {
+                Environment.Exit(99);
+            }
+#endif
+        }
+
+        [Conditional("TESTHOOKS")]
+        private static void TestPartialTemp(string temp, byte[] all)
+        {
+#if TESTHOOKS
+            if (Environment.GetEnvironmentVariable("PLUGPASS_TEST_CUT_WRITE") == "temp-partial")
+            {
+                DriveFile.WriteNew(temp, Slice(all, 0, all.Length / 2));
+                Environment.Exit(99);
+            }
+#endif
+        }
+
+        [Conditional("TESTHOOKS")]
+        private static void TestCorruptTemp(string temp)
+        {
+#if TESTHOOKS
+            if (Environment.GetEnvironmentVariable("PLUGPASS_TEST_CORRUPT_TEMP") == "1")
+            {
+                byte[] b = File.ReadAllBytes(temp);
+                b[b.Length - 1] ^= 1;
+                File.WriteAllBytes(temp, b);
+            }
+#endif
         }
 
         // Forgets the keys and the entries.
@@ -474,6 +645,7 @@ namespace PlugPass
         internal string Add(string origin, string username, string password)
         {
             RequireUnlocked();
+            Reload(); // keep what another window saved since this one opened
             string problem = CheckLogin(origin, username, password);
             if (problem != null)
             {
@@ -504,6 +676,7 @@ namespace PlugPass
         internal bool Update(string id, string origin, string username, string password)
         {
             RequireUnlocked();
+            Reload(); // keep what another window saved since this one opened
             LoginEntry e = ById(id);
             if (e == null)
             {
@@ -531,6 +704,7 @@ namespace PlugPass
         internal bool Remove(string id)
         {
             RequireUnlocked();
+            Reload(); // keep what another window saved since this one opened
             LoginEntry e = ById(id);
             if (e == null)
             {
@@ -561,7 +735,7 @@ namespace PlugPass
                 }
                 byte[] signed = Bytes.Concat(_header, iv, ct);
                 _body = Bytes.Concat(iv, ct, Mac(signed));
-                DriveFile.Replace(PathFor(_root), Bytes.Concat(_header, _body), "the saved logins");
+                WriteFile(Bytes.Concat(_header, _body));
             }
             finally
             {

@@ -148,7 +148,7 @@ namespace PlugPass
             }
             if (args.Length == 2 && Array.IndexOf(VaultCommands, args[0]) >= 0)
             {
-                return Locked(delegate { return VaultCommand(args[0], args[1]); });
+                return VaultCommand(args[0], args[1]); // takes KeyLock itself, to open and to write
             }
 #endif
             Console.Error.WriteLine("Usage: PlugPass [setup] | version | install [--quiet] | uninstall [--quiet] | "
@@ -471,59 +471,78 @@ namespace PlugPass
         //   vault-link <dir>         open, PIN of the drive's current key
         private static int VaultCommand(string command, string root)
         {
-            KeyFile kf;
-            int code;
             if (command == "vault-create")
             {
-                string pin = StdIn.ReadLine();
-                string passphrase = StdIn.ReadLine();
-                string problem = Vault.CheckPassphrase(passphrase);
-                if (problem != null)
-                {
-                    return Fail(7, problem);
-                }
-                if (Vault.Exists(root))
-                {
-                    return Fail(7, "This drive already has saved logins.");
-                }
-                code = UnlockDriveKey(root, pin, out kf);
-                if (code != 0)
-                {
-                    return code;
-                }
-                try
-                {
-                    Vault.Create(root, kf.KeyId, kf.Payload.Master, passphrase).Lock();
-                }
-                finally
-                {
-                    Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
-                }
-                Console.WriteLine("Created vault");
-                return 0;
+                return Locked(delegate { return CreateVault(root); });
             }
             string how = StdIn.ReadLine() ?? "";
-            VaultStatus status;
-            int foundVersion;
-            Vault vault = Vault.Load(root, out status, out foundVersion);
-            if (status == VaultStatus.NoVault && command == "vault-list")
+            Vault vault = null;
+            int code = Locked(delegate { return OpenVault(command, root, how, out vault); });
+            if (code != 0 || vault == null)
             {
-                Console.WriteLine("{\"vault\":false,\"entries\":[]}");
-                return 0;
+                return code;
             }
-            if (vault != null)
+            try
             {
-                code = OpenVault(root, vault, how, out status);
-                if (code != 0)
+                if (vault.FromBackup)
                 {
-                    return code;
+                    Console.Error.WriteLine("notice: " + Vault.BackupNotice);
                 }
+                if (command == "vault-list")
+                {
+                    return PrintEntries(vault);
+                }
+                // Lets tests keep the vault open (outside the key lock) before writing, like a Saved
+                // logins window left open while another process saves.
+                string wait = Environment.GetEnvironmentVariable("PLUGPASS_TEST_WAIT_BEFORE_WRITE_MS");
+                if (!string.IsNullOrEmpty(wait))
+                {
+                    Console.Error.WriteLine("test: waiting before write");
+                    Console.Error.Flush();
+                    System.Threading.Thread.Sleep(int.Parse(wait));
+                }
+                return Locked(delegate { return ChangeVault(command, root, vault); });
             }
-            if (status != VaultStatus.Ok)
+            finally
             {
-                return Fail(status == VaultStatus.WrongPassphrase ? 3 : status == VaultStatus.NotLinked ? 5 : 6,
-                    Vault.Describe(status, foundVersion));
+                vault.Lock();
             }
+        }
+
+        private static int CreateVault(string root)
+        {
+            string pin = StdIn.ReadLine();
+            string passphrase = StdIn.ReadLine();
+            string problem = Vault.CheckPassphrase(passphrase);
+            if (problem != null)
+            {
+                return Fail(7, problem);
+            }
+            if (Vault.Exists(root))
+            {
+                return Fail(7, "This drive already has saved logins.");
+            }
+            KeyFile kf;
+            int code = UnlockDriveKey(root, pin, out kf);
+            if (code != 0)
+            {
+                return code;
+            }
+            try
+            {
+                Vault.Create(root, kf.KeyId, kf.Payload.Master, passphrase).Lock();
+            }
+            finally
+            {
+                Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
+            }
+            Console.WriteLine("Created vault");
+            return 0;
+        }
+
+        // Called while holding KeyLock; the vault re-reads the drive before each change.
+        private static int ChangeVault(string command, string root, Vault vault)
+        {
             try
             {
                 switch (command)
@@ -533,7 +552,8 @@ namespace PlugPass
                         Console.WriteLine("Passphrase changed");
                         return 0;
                     case "vault-link":
-                        code = UnlockDriveKey(root, StdIn.ReadLine(), out kf);
+                        KeyFile kf;
+                        int code = UnlockDriveKey(root, StdIn.ReadLine(), out kf);
                         if (code != 0)
                         {
                             return code;
@@ -547,28 +567,6 @@ namespace PlugPass
                             Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
                         }
                         Console.WriteLine("Linked to key " + Hex(kf.KeyId));
-                        return 0;
-                    case "vault-list":
-                        List<object> items = new List<object>();
-                        foreach (LoginEntry e in vault.Entries)
-                        {
-                            Dictionary<string, object> m = new Dictionary<string, object>();
-                            m["id"] = e.Id;
-                            m["origin"] = e.Origin;
-                            m["username"] = e.Username;
-                            m["password"] = e.Password;
-                            m["created"] = e.Created;
-                            m["updated"] = e.Updated;
-                            items.Add(m);
-                        }
-                        Dictionary<string, object> doc = new Dictionary<string, object>();
-                        doc["vault"] = true;
-                        doc["entries"] = items;
-                        byte[] json = new System.Text.UTF8Encoding(false).GetBytes(Json.Write(doc, Vault.MaxFileBytes) + "\r\n");
-                        using (Stream stdout = Console.OpenStandardOutput())
-                        {
-                            stdout.Write(json, 0, json.Length); // UTF-8, not the console's code page
-                        }
                         return 0;
                     case "vault-add":
                         Console.WriteLine("Saved login " + vault.Add(StdIn.ReadLine(), StdIn.ReadLine(), StdIn.ReadLine()));
@@ -593,10 +591,31 @@ namespace PlugPass
             {
                 return Fail(7, ex.Message);
             }
-            finally
+        }
+
+        private static int PrintEntries(Vault vault)
+        {
+            List<object> items = new List<object>();
+            foreach (LoginEntry e in vault.Entries)
             {
-                vault.Lock();
+                Dictionary<string, object> m = new Dictionary<string, object>();
+                m["id"] = e.Id;
+                m["origin"] = e.Origin;
+                m["username"] = e.Username;
+                m["password"] = e.Password;
+                m["created"] = e.Created;
+                m["updated"] = e.Updated;
+                items.Add(m);
             }
+            Dictionary<string, object> doc = new Dictionary<string, object>();
+            doc["vault"] = true;
+            doc["entries"] = items;
+            byte[] json = new System.Text.UTF8Encoding(false).GetBytes(Json.Write(doc, Vault.MaxFileBytes) + "\r\n");
+            using (Stream stdout = Console.OpenStandardOutput())
+            {
+                stdout.Write(json, 0, json.Length); // UTF-8, not the console's code page
+            }
+            return 0;
         }
 
         // Unlocks the drive's key file with the PIN (counting the try, as the PIN window does).
@@ -610,17 +629,30 @@ namespace PlugPass
             return UnlockCode(kf.Unlock(pin), kf);
         }
 
-        // Opens the vault as the "how" line says. A non-zero result is an exit code already reported;
-        // otherwise status says how the vault itself answered.
-        private static int OpenVault(string root, Vault vault, string how, out VaultStatus status)
+        // Opens the vault (falling back to its backup if the main file is damaged) as the "how" line
+        // says. Returns an exit code; vault stays null when there is nothing to work with. Called
+        // while holding KeyLock.
+        private static int OpenVault(string command, string root, string how, out Vault vault)
         {
-            status = VaultStatus.Damaged;
+            vault = null;
+            if (!Vault.Exists(root))
+            {
+                if (command == "vault-list")
+                {
+                    Console.WriteLine("{\"vault\":false,\"entries\":[]}");
+                    return 0;
+                }
+                return Fail(6, Vault.Describe(VaultStatus.NoVault, 0));
+            }
+            Func<Vault, VaultStatus> unlock;
+            byte[] secret; // the master secret or the vault key, cleared once opened
             if (how.StartsWith("passphrase:", StringComparison.Ordinal))
             {
-                status = vault.UnlockWithPassphrase(how.Substring("passphrase:".Length));
-                return 0;
+                string passphrase = how.Substring("passphrase:".Length);
+                secret = null;
+                unlock = delegate(Vault x) { return x.UnlockWithPassphrase(passphrase); };
             }
-            if (how.StartsWith("pin:", StringComparison.Ordinal))
+            else if (how.StartsWith("pin:", StringComparison.Ordinal))
             {
                 KeyFile kf;
                 int code = UnlockDriveKey(root, how.Substring("pin:".Length), out kf);
@@ -628,17 +660,39 @@ namespace PlugPass
                 {
                     return code;
                 }
-                status = vault.UnlockWithMaster(kf.KeyId, kf.Payload.Master);
-                Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
-                return 0;
+                byte[] keyId = kf.KeyId;
+                byte[] master = kf.Payload.Master;
+                secret = master;
+                unlock = delegate(Vault x) { return x.UnlockWithMaster(keyId, master); };
             }
-            byte[] v = how.StartsWith("v:", StringComparison.Ordinal) ? FromHex(how.Substring(2)) : null;
-            if (v == null || v.Length != Vault.VaultKeyLength)
+            else
             {
-                return Fail(7, "Expected pin:<PIN>, passphrase:<text> or v:<64 hex characters>.");
+                byte[] v = how.StartsWith("v:", StringComparison.Ordinal) ? FromHex(how.Substring(2)) : null;
+                if (v == null || v.Length != Vault.VaultKeyLength)
+                {
+                    return Fail(7, "Expected pin:<PIN>, passphrase:<text> or v:<64 hex characters>.");
+                }
+                secret = v;
+                unlock = delegate(Vault x) { return x.Unlock(v); };
             }
-            status = vault.Unlock(v);
-            Array.Clear(v, 0, v.Length);
+            VaultStatus status;
+            int foundVersion;
+            try
+            {
+                vault = Vault.Open(root, unlock, out status, out foundVersion);
+            }
+            finally
+            {
+                if (secret != null)
+                {
+                    Array.Clear(secret, 0, secret.Length);
+                }
+            }
+            if (vault == null)
+            {
+                return Fail(status == VaultStatus.WrongPassphrase ? 3 : status == VaultStatus.NotLinked ? 5 : 6,
+                    Vault.Describe(status, foundVersion));
+            }
             return 0;
         }
 

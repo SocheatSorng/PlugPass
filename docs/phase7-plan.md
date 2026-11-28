@@ -1,6 +1,6 @@
 # Phase 7 plan: the vault on the drive
 
-Status: building (owner's OK 2026-11-28). Done: tasks 1-2.
+Status: building (owner's OK 2026-11-28). Done: tasks 1-3; next: checkpoint A (security review).
 Spec: [spec.md](spec.md) section 3 ("Vault on the drive", "Managing logins"), phase 7. Builds on
 phase 6 ([phase6-plan.md](phase6-plan.md)), whose fill, account list, session and lock handling stay
 as they are; only where the logins come from changes.

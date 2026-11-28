@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -18,36 +19,65 @@ namespace PlugPass
         internal static void Replace(string path, byte[] all, string what)
         {
             string temp = path + ".tmp";
+            WriteNew(temp, all);
+            try
+            {
+                Move(temp, path, what);
+            }
+            catch (IOException)
+            {
+                DeleteQuietly(temp);
+                throw;
+            }
+        }
+
+        // Writes a brand-new file at path, flushed to the drive. Whatever was at path (a leftover, or
+        // a planted link) is deleted first, which removes a link and not its target, so nothing is
+        // ever written through a link.
+        internal static void WriteNew(string path, byte[] all)
+        {
             if (IsLink(File.GetAttributes(Path.GetDirectoryName(path))))
             {
                 throw new IOException("The PlugPass folder on this drive is a link; refusing to write.");
             }
-            // A leftover temp file may be a planted link: delete it (that removes the link, not its
-            // target), then create a brand-new file so nothing is ever written through a link.
-            if (Directory.Exists(temp))
+            if (Directory.Exists(path))
             {
-                Directory.Delete(temp, false); // a junction goes; a real non-empty folder throws: refuse
+                Directory.Delete(path, false); // a junction goes; a real non-empty folder throws: refuse
             }
-            else if (File.Exists(temp))
+            else if (File.Exists(path))
             {
-                File.Delete(temp);
+                File.Delete(path);
             }
-            using (FileStream fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            using (FileStream fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             {
                 fs.Write(all, 0, all.Length);
                 fs.Flush(true);
             }
-            if (!MoveFileEx(temp, path, MoveFileReplaceExisting | MoveFileWriteThrough))
+        }
+
+        // Renames from over to (replacing it), written through to the drive.
+        internal static void Move(string from, string to, string what)
+        {
+            if (!MoveFileEx(from, to, MoveFileReplaceExisting | MoveFileWriteThrough))
             {
-                int err = Marshal.GetLastWin32Error();
-                try
+                throw new IOException("Couldn't save " + what + ".", new Win32Exception(Marshal.GetLastWin32Error()));
+            }
+        }
+
+        internal static void DeleteQuietly(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
                 {
-                    File.Delete(temp);
+                    File.Delete(path);
                 }
-                catch (IOException)
-                {
-                }
-                throw new IOException("Couldn't save " + what + ".", new Win32Exception(err));
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
             }
         }
 

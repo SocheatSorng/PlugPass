@@ -6,7 +6,7 @@
 // for the drive and PLUGPASS_HOME for this PC; PINs, passphrases and logins are fake.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,8 @@ const WRAP = 96;
 const vk = (v) => `v:${v.toString("hex")}`;
 
 const vaultPath = (root) => join(root, "PlugPass", "plugpass.ppvault");
+const bakPath = (root) => `${vaultPath(root)}.bak`;
+const tmpPath = (root) => `${vaultPath(root)}.tmp`;
 const keyPath = (root) => join(root, "PlugPass", "plugpass.ppkey");
 const hmac = (key, data) => createHmac("sha256", key).update(data).digest();
 const keysFor = (v) => ({
@@ -39,10 +41,10 @@ const keysFor = (v) => ({
   mac: hmac(v, "PlugPass vault mac v1"),
 });
 
-function cli(args, lines = [], program = exe, pcHome = home) {
+function cli(args, lines = [], program = exe, pcHome = home, env = {}) {
   const r = spawnSync(program, args, {
     input: lines.map((l) => `${l}\r\n`).join(""),
-    env: { ...process.env, PLUGPASS_HOME: pcHome },
+    env: { ...process.env, PLUGPASS_HOME: pcHome, ...env },
     timeout: 60000,
   });
   return { code: r.status, out: r.stdout.toString(), err: r.stderr.toString() };
@@ -298,6 +300,7 @@ test("the helper reads a vault Node wrote", () => {
 test("tampering with any byte region is refused, and nothing is changed", () => {
   const { root, v } = newVault();
   assert.equal(add(root, v, "https://github.com", "alice", "pw-tamper").code, 0);
+  rmSync(bakPath(root)); // only the main file: no backup to fall back to
   const good = readFileSync(vaultPath(root));
   const regions = {
     magic: 0,
@@ -347,6 +350,7 @@ test("an unknown format version is refused with a clear message", () => {
 test("truncated and oversized files are refused", () => {
   const { root, v } = newVault();
   assert.equal(add(root, v, "https://github.com", "alice", "pw").code, 0);
+  rmSync(bakPath(root)); // only the main file: no backup to fall back to
   const good = readFileSync(vaultPath(root));
   for (const n of [0, 5, 8, 100, HEADER, HEADER + IV + MAC, good.length - 16, good.length - 1]) {
     writeFileSync(vaultPath(root), good.subarray(0, n));
@@ -593,4 +597,189 @@ test("the real build has no vault-* test commands", () => {
     assert.equal(cli([cmd, root], [vk(randomBytes(32))], realExe).code, 2, cmd);
   }
   assert.ok(!existsSync(vaultPath(root)));
+});
+
+// Phase 7 task 3: safe writes and damaged vaults.
+
+const usernames = (r) => entriesOf(r).map((e) => e.username);
+const NOTICE = /backup copy/;
+
+test("a write cut off at any point leaves the old or the new logins, never neither", () => {
+  // Where the test build kills the process during a save, as if the drive were pulled out.
+  const points = {
+    "temp-partial": { names: ["a"], notice: false },
+    "temp-written": { names: ["a"], notice: false },
+    "backup-made": { names: ["a"], notice: true }, // main moved away: the backup has the old logins
+    saved: { names: ["a", "b"], notice: false },
+  };
+  for (const [point, expected] of Object.entries(points)) {
+    const { root, v } = newVault();
+    assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+    const cut = cli(["vault-add", root], [vk(v), "https://b.example", "b", "pw-b"], exe, home, {
+      PLUGPASS_TEST_CUT_WRITE: point,
+    });
+    assert.equal(cut.code, 99, `${point}: ${cut.err}`);
+    for (const how of [vk(v), `passphrase:${PASS}`, `pin:${PIN}`]) {
+      const r = open(root, how);
+      assert.deepEqual(usernames(r), expected.names, `${point}, ${how.split(":")[0]}`);
+      assert.equal(NOTICE.test(r.err), expected.notice, `${point} notice: ${r.err}`);
+    }
+    // The next save works, keeps what was there and clears the notice.
+    assert.equal(add(root, v, "https://c.example", "c", "pw-c").code, 0, point);
+    const r = open(root, `pin:${PIN}`);
+    assert.deepEqual(usernames(r), [...expected.names, "c"], point);
+    assert.ok(!NOTICE.test(r.err), `${point}: notice after a good save`);
+    assert.ok(!existsSync(tmpPath(root)), `${point}: temp file left`);
+  }
+});
+
+test("a damaged main file falls back to the backup, with a notice", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  assert.equal(add(root, v, "https://b.example", "b", "pw-b").code, 0);
+  const good = readFileSync(vaultPath(root));
+  const bak = readFileSync(bakPath(root));
+  assert.deepEqual(
+    nodeRead(bak, v).entries.map((e) => e.username),
+    ["a"],
+    "backup = previous save",
+  );
+  const damages = {
+    truncated: good.subarray(0, 100),
+    "bit flip": Buffer.from(good).fill(0x55, HEADER + IV, HEADER + IV + 1),
+    zeroed: Buffer.alloc(good.length),
+    empty: Buffer.alloc(0),
+  };
+  for (const [name, bad] of Object.entries(damages)) {
+    writeFileSync(vaultPath(root), bad);
+    for (const how of [`pin:${PIN}`, `passphrase:${PASS}`]) {
+      const r = open(root, how);
+      assert.deepEqual(usernames(r), ["a"], `${name}, ${how.split(":")[0]}`);
+      assert.match(r.err, NOTICE, name);
+    }
+  }
+  // Saving replaces the damaged main file and keeps the good backup as it is.
+  assert.equal(add(root, v, "https://c.example", "c", "pw-c").code, 0);
+  assert.deepEqual(readFileSync(bakPath(root)), bak, "backup untouched");
+  const r = open(root, `pin:${PIN}`);
+  assert.deepEqual(usernames(r), ["a", "c"]);
+  assert.ok(!NOTICE.test(r.err));
+});
+
+test("both files damaged: a clear error, and nothing is overwritten", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  assert.equal(add(root, v, "https://b.example", "b", "pw-b").code, 0);
+  for (const [main, bak] of [
+    [Buffer.alloc(300), Buffer.alloc(300)],
+    [null, Buffer.from("PPVAULT1 not really")],
+  ]) {
+    if (main) writeFileSync(vaultPath(root), main);
+    else rmSync(vaultPath(root), { force: true });
+    writeFileSync(bakPath(root), bak);
+    const r = open(root, `pin:${PIN}`);
+    assert.equal(r.code, 6, r.err);
+    assert.match(r.err, /damaged/);
+    const w = add(root, v, "https://c.example", "c", "pw-c");
+    assert.notEqual(w.code, 0);
+    assert.equal(existsSync(vaultPath(root)), main !== null);
+    if (main) assert.deepEqual(readFileSync(vaultPath(root)), main);
+    assert.deepEqual(readFileSync(bakPath(root)), bak);
+    assert.ok(!existsSync(tmpPath(root)));
+  }
+});
+
+test("a newer-version main file is not replaced by the older backup", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const buf = readFileSync(vaultPath(root));
+  buf[8] = 2;
+  writeFileSync(vaultPath(root), buf);
+  const r = open(root, `pin:${PIN}`);
+  assert.equal(r.code, 6);
+  assert.match(r.err, /format version 2,/);
+  assert.equal(add(root, v, "https://b.example", "b", "pw-b").code, 6);
+  assert.deepEqual(readFileSync(vaultPath(root)), buf);
+});
+
+test("a save that doesn't read back correctly changes nothing", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const main = readFileSync(vaultPath(root));
+  const bak = readFileSync(bakPath(root));
+  const r = cli(["vault-add", root], [vk(v), "https://b.example", "b", "pw-b"], exe, home, {
+    PLUGPASS_TEST_CORRUPT_TEMP: "1",
+  });
+  assert.equal(r.code, 6, r.err);
+  assert.match(r.err, /read back/);
+  assert.deepEqual(readFileSync(vaultPath(root)), main);
+  assert.deepEqual(readFileSync(bakPath(root)), bak);
+  assert.ok(!existsSync(tmpPath(root)));
+  assert.deepEqual(usernames(open(root, vk(v))), ["a"]);
+});
+
+test("changing the passphrase re-wraps the backup too", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const NEW = "the passphrase after the change";
+  assert.equal(cli(["vault-passphrase", root], [`pin:${PIN}`, NEW]).code, 0);
+  const bak = readFileSync(bakPath(root));
+  assert.throws(() => unwrapA(bak, PASS), "old passphrase opens the backup");
+  assert.deepEqual(unwrapA(bak, NEW), v);
+});
+
+// Starts a vault command that opens the vault, then waits (outside the key lock) before writing,
+// like a Saved logins window left open. Resolves once it has opened, and again when it exits.
+function slowWriter(args, lines, waitMs) {
+  const p = spawn(exe, args, {
+    env: {
+      ...process.env,
+      PLUGPASS_HOME: home,
+      PLUGPASS_TEST_WAIT_BEFORE_WRITE_MS: String(waitMs),
+    },
+  });
+  let err = "";
+  const opened = new Promise((resolve) =>
+    p.stderr.on("data", (d) => {
+      err += d;
+      if (err.includes("test: waiting before write")) resolve();
+    }),
+  );
+  const done = new Promise((resolve) => p.on("exit", (code) => resolve({ code, err })));
+  p.stdin.end(lines.map((l) => `${l}\r\n`).join(""));
+  return { opened, done };
+}
+
+test("two writers at once: neither change is lost", async () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  assert.equal(add(root, v, "https://gone.example", "gone", "pw-gone").code, 0);
+  const goneId = entriesOf(open(root, vk(v))).find((e) => e.username === "gone").id;
+
+  const slow = slowWriter(
+    ["vault-add", root],
+    [vk(v), "https://slow.example", "slow", "pw-slow"],
+    4000,
+  );
+  await slow.opened;
+  // While the slow writer has the vault open, another one adds and deletes (it isn't blocked).
+  const started = Date.now();
+  assert.equal(add(root, v, "https://fast.example", "fast", "pw-fast").code, 0);
+  assert.equal(cli(["vault-delete", root], [vk(v), goneId]).code, 0);
+  assert.ok(Date.now() - started < 3500, "the open vault held the key lock");
+  const r = await slow.done;
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(usernames(open(root, vk(v))).sort(), ["a", "fast", "slow"]);
+
+  // A slow edit of a login another writer deleted meanwhile is refused, not brought back.
+  const id = entriesOf(open(root, vk(v))).find((e) => e.username === "fast").id;
+  const edit = slowWriter(
+    ["vault-update", root],
+    [vk(v), id, "https://fast.example", "fast", "pw-new"],
+    3000,
+  );
+  await edit.opened;
+  assert.equal(cli(["vault-delete", root], [vk(v), id]).code, 0);
+  assert.equal((await edit.done).code, 7);
+  assert.deepEqual(usernames(open(root, vk(v))).sort(), ["a", "slow"]);
 });
