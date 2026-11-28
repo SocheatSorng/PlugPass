@@ -74,6 +74,10 @@ namespace PlugPass
             {
                 return Locked(delegate { return ChangePin(args[1]); });
             }
+            if (args.Length == 1 && args[0] == "spike-add-login")
+            {
+                return SpikeAddLogin();
+            }
             if (args.Length == 2 && args[0] == "key-info")
             {
                 return KeyInfo(args[1]);
@@ -139,6 +143,32 @@ namespace PlugPass
         // turn "ä" into two characters, so the same PIN typed in a window wouldn't match).
         private static readonly TextReader StdIn =
             new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false));
+
+        // PHASE 6 SPIKE: site, username and password as three lines on stdin (never on the command
+        // line). Phase 7 replaces this with the Saved logins window and the vault on the drive.
+        private static int SpikeAddLogin()
+        {
+            string origin = StdIn.ReadLine();
+            string username = StdIn.ReadLine();
+            string password = StdIn.ReadLine();
+            if (!LoginSession.IsFillOrigin(origin))
+            {
+                return Fail(7, "The site must be an https origin, like https://example.com (no path).");
+            }
+            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password)
+                || username.Length > SpikeLogins.MaxField || password.Length > SpikeLogins.MaxField)
+            {
+                return Fail(7, "Username and password can't be empty or longer than "
+                    + SpikeLogins.MaxField + " characters.");
+            }
+            string id = SpikeLogins.Add(origin, username, password);
+            if (id == null)
+            {
+                return Fail(6, "The saved logins can't be read; nothing was changed.");
+            }
+            Console.WriteLine("Saved login " + id);
+            return 0;
+        }
 
         private static int CreateKey(string root)
         {

@@ -276,7 +276,7 @@ namespace PlugPass
         }
 
         // The plugged-in drive's key, ready for this PC; otherwise a silent "let the browser handle it".
-        private static KeyFile FindKey(Func<string> findDrive, out Dictionary<string, object> error)
+        internal static KeyFile FindKey(Func<string> findDrive, out Dictionary<string, object> error)
         {
             error = null;
             string root = findDrive();
@@ -302,7 +302,7 @@ namespace PlugPass
         }
 
         // Asks for the PIN until it's right, the person gives up, or the key is erased.
-        private static bool UnlockWithPin(KeyFile kf, bool isCreate, string rpId, IPinPrompt prompt, out Dictionary<string, object> error)
+        internal static bool UnlockWithPin(KeyFile kf, bool isCreate, string rpId, IPinPrompt prompt, out Dictionary<string, object> error)
         {
             string problem = null;
             while (true)

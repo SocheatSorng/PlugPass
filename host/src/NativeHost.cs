@@ -16,6 +16,7 @@ namespace PlugPass
         {
             Stream input = Console.OpenStandardInput();
             Stream output = Console.OpenStandardOutput();
+            LoginSession logins = new LoginSession(); // lives as long as this port; forgotten on exit
             while (true)
             {
                 byte[] lengthBytes = ReadExact(input, 4);
@@ -34,11 +35,11 @@ namespace PlugPass
                 {
                     return 1;
                 }
-                Send(output, HandleOne(body, prompt, args));
+                Send(output, HandleOne(body, prompt, args, logins));
             }
         }
 
-        private static Dictionary<string, object> HandleOne(byte[] body, IPinPrompt prompt, string[] args)
+        private static Dictionary<string, object> HandleOne(byte[] body, IPinPrompt prompt, string[] args, LoginSession logins)
         {
             Dictionary<string, object> req;
             try
@@ -55,7 +56,13 @@ namespace PlugPass
             }
             try
             {
-                return Authenticator.Handle(req, prompt, delegate { return Drives.FindKeyRoot(args); });
+                Func<string> findDrive = delegate { return Drives.FindKeyRoot(args); };
+                string type = Json.Str(req, "type");
+                if (type != null && type.StartsWith(LoginSession.Prefix, StringComparison.Ordinal))
+                {
+                    return logins.Handle(req, prompt, findDrive);
+                }
+                return Authenticator.Handle(req, prompt, findDrive);
             }
             catch (Exception ex)
             {
