@@ -3,8 +3,16 @@
 // bin\test\PlugPass.exe as Chrome does, with a folder as the drive and PLUGPASS_HOME as this PC.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
@@ -77,7 +85,11 @@ before(() => {
   addLogin(SITE, "bob", "bob-pass-2");
   addLogin("https://other.example", "carol", "carol-pass-3");
 });
-after(() => rmSync(out, { recursive: true, force: true }));
+const ports = [];
+after(() => {
+  for (const child of ports) child.kill();
+  rmSync(out, { recursive: true, force: true });
+});
 
 test("the PIN is asked once per session; the list holds usernames only", () => {
   const first = session([list()]);
@@ -226,5 +238,119 @@ test("spike-add-login refuses bad origins and empty fields", () => {
   ]) {
     const r = cli(["spike-add-login"], lines);
     assert.notEqual(r.code, 0, lines.join(" "));
+  }
+});
+
+// A live port: requests are answered one at a time, so the test can change the world in between.
+function openPort({ pins = [PIN, PIN], extra = [] } = {}) {
+  const child = spawn(
+    exe,
+    [EXT, "--auto-approve", "--no-drive-scan", "--key-dir", drive, ...extra],
+    {
+      env: { ...process.env, PLUGPASS_HOME: home, PLUGPASS_TEST_PIN: pins.join("|") },
+    },
+  );
+  ports.push(child);
+  let buf = Buffer.alloc(0);
+  let stderr = "";
+  const waiting = [];
+  child.stdout.on("data", (d) => {
+    buf = Buffer.concat([buf, d]);
+    while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
+      const len = buf.readUInt32LE(0);
+      const reply = JSON.parse(buf.subarray(4, 4 + len).toString("utf8"));
+      buf = buf.subarray(4 + len);
+      waiting.shift()(reply);
+    }
+  });
+  child.stderr.on("data", (d) => (stderr += d.toString()));
+  return {
+    ask: (req) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          child.kill();
+          reject(new Error(`no reply to ${req.type}`));
+        }, 20000);
+        waiting.push((reply) => {
+          clearTimeout(timer);
+          resolve(reply);
+        });
+        child.stdin.write(frame(req));
+      }),
+    pinAsks: () => stderr.split(/\r?\n/).filter((l) => l.startsWith("pin:")).length,
+    close: () =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => child.kill(), 20000);
+        child.on("close", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        child.stdin.end();
+      }),
+  };
+}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function renameRetrying(from, to) {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      if (i > 20) throw e;
+      spawnSync(process.execPath, ["-e", "setTimeout(()=>{},100)"]);
+    }
+  }
+}
+
+test("staying unlocked: no new PIN while the drive stays in", async () => {
+  const port = openPort();
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  await pause(2500);
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 1);
+  await port.close();
+});
+
+test("pulling the drive forgets the unlock, even if the same drive comes back", async () => {
+  const port = openPort();
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  const away = `${drive}-away`;
+  renameRetrying(drive, away);
+  await pause(2500);
+  renameRetrying(away, drive);
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 2);
+  await port.close();
+});
+
+test("locking the PC forgets the unlock", async () => {
+  const flag = join(out, "locked.flag");
+  const port = openPort({ extra: ["--test-lock-flag", flag] });
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  writeFileSync(flag, "");
+  await pause(2500);
+  rmSync(flag);
+  assert.equal((await port.ask(list())).accounts.length, 2);
+  assert.equal(port.pinAsks(), 2);
+  await port.close();
+});
+
+test("nothing unlocked is written to disk", async () => {
+  const port = openPort();
+  const id = (await port.ask(list())).accounts.find((a) => a.username === "alice@example.com").id;
+  assert.equal((await port.ask(fill(id))).password, "alice-pass-1");
+  await port.close();
+  const files = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)],
+    );
+  for (const f of [...files(home), ...files(drive)]) {
+    const raw = readFileSync(f);
+    for (const enc of ["utf8", "utf16le"]) {
+      assert.ok(!raw.includes(Buffer.from("alice-pass-1", enc)), `password in ${f}`);
+      assert.ok(!raw.includes(Buffer.from(PIN, enc)), `PIN in ${f}`);
+    }
   }
 });

@@ -17,6 +17,7 @@ namespace PlugPass
             Stream input = Console.OpenStandardInput();
             Stream output = Console.OpenStandardOutput();
             LoginSession logins = new LoginSession(); // lives as long as this port; forgotten on exit
+            logins.StartWatching(delegate { return Drives.FindKeyRoot(args); }, SessionLockCheck(args));
             while (true)
             {
                 byte[] lengthBytes = ReadExact(input, 4);
@@ -69,6 +70,18 @@ namespace PlugPass
                 // Type name only: messages could in theory carry data we don't want in the page.
                 return Authenticator.Error("UnknownError", "PlugPass failed (" + ex.GetType().Name + ").", true);
             }
+        }
+
+        private static Func<bool> SessionLockCheck(string[] args)
+        {
+#if TESTHOOKS
+            string flag = Drives.Option(args, "--test-lock-flag");
+            if (flag != null)
+            {
+                return delegate { return File.Exists(flag) || WindowsSession.IsLocked(); };
+            }
+#endif
+            return WindowsSession.IsLocked;
         }
 
         private static void Send(Stream output, Dictionary<string, object> reply)
