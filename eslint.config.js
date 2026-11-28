@@ -20,7 +20,7 @@ export default [
     languageOptions: { ecmaVersion: 2023, sourceType: "script", globals: { ...globals.browser } },
   },
   {
-    files: ["tests/**/*.js", "*.js"],
+    files: ["tests/**/*.js", "*.js", "tools/*.mjs"],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: "module",

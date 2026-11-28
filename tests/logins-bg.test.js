@@ -1,0 +1,246 @@
+// The service worker's login broker (extension/src/logins-bg.js) with a fake helper app and fake
+// tabs: where the origin comes from, who may use an account list, and what each page gets.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  createLoginBroker,
+  isValidAccountsReply,
+  isValidFillReply,
+  siteName,
+  TOKEN_MS,
+  TWO_STEP_MS,
+} from "../extension/src/logins-bg.js";
+
+const EXT = "amppkfbnjicgeeakigkmafdllhknaigl";
+const SITE = "https://example.com";
+const LOGINS = {
+  [SITE]: [
+    { id: "a1", username: "alice", password: "alice-pw" },
+    { id: "b2", username: "bob", password: "bob-pw" },
+  ],
+  "https://solo.example": [{ id: "s1", username: "sam", password: "sam-pw" }],
+};
+
+function setup({ top = SITE } = {}) {
+  let clock = 1000;
+  let n = 0;
+  const asked = [];
+  const sent = [];
+  const broker = createLoginBroker({
+    extensionId: EXT,
+    askHost: async (req) => {
+      asked.push(req);
+      const logins = Object.hasOwn(LOGINS, req.origin) ? LOGINS[req.origin] : [];
+      if (req.type === "logins.list") {
+        return { status: "ok", accounts: logins.map(({ id, username }) => ({ id, username })) };
+      }
+      const l = logins.find((x) => x.id === req.login);
+      return l
+        ? { status: "ok", username: l.username, password: l.password }
+        : { status: "error", name: "NotFoundError", message: "No saved login for this site." };
+    },
+    sendToFrame: (tabId, frameId, message) => sent.push({ tabId, frameId, message }),
+    askTopOrigin: async () => top,
+    now: () => clock,
+    newToken: () => `token-${++n}`,
+  });
+  const tick = (ms) => (clock += ms);
+  return { broker, asked, sent, tick };
+}
+
+const page = (origin = SITE, { tab = 7, frame = 0 } = {}) => ({
+  id: EXT,
+  tab: { id: tab },
+  frameId: frame,
+  origin,
+  url: `${origin}/login`,
+});
+const picker = (tab = 7) => ({
+  id: EXT,
+  tab: { id: tab },
+  url: `chrome-extension://${EXT}/picker.html`,
+  origin: `chrome-extension://${EXT}`,
+});
+const open = (need = "both") => ({ type: "logins.open", need });
+
+test("the site is the sender's origin, never one named in the message", async () => {
+  const { broker, asked } = setup();
+  await broker.handleContent({ ...open(), origin: "https://solo.example" }, page());
+  assert.deepEqual(asked[0], { type: "logins.list", origin: SITE });
+});
+
+test("one saved account fills at once; none says so", async () => {
+  const { broker } = setup();
+  assert.deepEqual(await broker.handleContent(open(), page("https://solo.example")), {
+    action: "fill",
+    username: "sam",
+    password: "sam-pw",
+  });
+  assert.deepEqual(await broker.handleContent(open(), page("https://nothing.example")), {
+    action: "none",
+  });
+});
+
+test("several accounts: a token; the picker sees usernames only, then the choice fills that frame", async () => {
+  const { broker, sent } = setup();
+  const r = await broker.handleContent(open(), page(SITE, { frame: 3 }));
+  assert.deepEqual(r, { action: "pick", token: "token-1", count: 2 });
+  const shown = await broker.handlePicker({ type: "picker.accounts", token: "token-1" }, picker());
+  assert.deepEqual(shown.accounts, [
+    { id: "a1", username: "alice" },
+    { id: "b2", username: "bob" },
+  ]);
+  assert.ok(!JSON.stringify(shown).includes("-pw"));
+  const chosen = await broker.handlePicker(
+    { type: "picker.choose", token: "token-1", login: "b2" },
+    picker(),
+  );
+  assert.equal(chosen.ok, true);
+  assert.deepEqual(sent, [
+    {
+      tabId: 7,
+      frameId: 3,
+      message: { type: "logins.fill", token: "token-1", username: "bob", password: "bob-pw" },
+    },
+  ]);
+});
+
+test("a token works once, only in its own tab, only from the picker page, and expires", async () => {
+  const { broker, tick } = setup();
+  await broker.handleContent(open(), page());
+  const ask = (token, sender) => broker.handlePicker({ type: "picker.accounts", token }, sender);
+  assert.equal((await ask("token-1", picker(8))).ok, false); // another tab
+  assert.equal(
+    (await ask("token-1", { ...picker(), url: "https://example.com/picker.html" })).ok,
+    false,
+  );
+  assert.equal((await ask("token-1", page())).ok, false); // a content script isn't the picker
+  assert.equal((await ask("token-1", { ...picker(), id: "someone-else" })).ok, false);
+  assert.equal((await ask("nope", picker())).ok, false);
+  assert.equal((await ask("token-1", picker())).ok, true);
+  const choose = (login) =>
+    broker.handlePicker({ type: "picker.choose", token: "token-1", login }, picker());
+  assert.equal((await choose("s1")).ok, false); // not one of this origin's accounts
+  assert.equal((await choose("a1")).ok, true);
+  assert.equal((await choose("a1")).ok, false); // used up
+
+  await broker.handleContent(open(), page());
+  tick(TOKEN_MS + 1);
+  assert.equal((await ask("token-2", picker())).ok, false);
+});
+
+test("messages from pages, other extensions or with a fake origin are refused", async () => {
+  const { broker, asked } = setup();
+  for (const sender of [
+    { ...page(), id: "evil" },
+    { ...page(), tab: undefined },
+    { ...page(), origin: undefined },
+    { ...page(), origin: `chrome-extension://${EXT}` },
+    { ...page(), frameId: undefined },
+  ]) {
+    assert.equal((await broker.handleContent(open(), sender)).action, "error");
+  }
+  assert.equal((await broker.handleContent({ type: "logins.fill" }, page())).action, "error");
+  assert.equal(asked.length, 0);
+});
+
+test("a page gets only the fields it has: username-only or password-only", async () => {
+  const { broker } = setup();
+  assert.deepEqual(await broker.handleContent(open("username"), page("https://solo.example")), {
+    action: "fill",
+    username: "sam",
+    password: undefined,
+  });
+  const { broker: b2 } = setup();
+  assert.deepEqual(await b2.handleContent(open("password"), page("https://solo.example")), {
+    action: "fill",
+    username: undefined,
+    password: "sam-pw",
+  });
+});
+
+test("two-step login: the password page fills the account picked on the username page", async () => {
+  const { broker, asked } = setup();
+  await broker.handleContent(open("username"), page());
+  await broker.handlePicker({ type: "picker.choose", token: "token-1", login: "b2" }, picker());
+  asked.length = 0;
+  const r = await broker.handleContent(open("password"), page());
+  assert.deepEqual(r, { action: "fill", username: undefined, password: "bob-pw" });
+  assert.deepEqual(
+    asked.map((a) => a.type),
+    ["logins.fill"],
+  );
+});
+
+test("two-step memory: same tab and origin only, 5 minutes, used once", async () => {
+  const { broker, tick } = setup();
+  await broker.handleContent(open("username"), page("https://solo.example"));
+  // Another origin in the same tab doesn't get it.
+  assert.equal((await broker.handleContent(open("password"), page())).action, "pick");
+
+  await broker.handleContent(open("username"), page("https://solo.example"));
+  tick(TWO_STEP_MS + 1);
+  const late = await broker.handleContent(open("password"), page());
+  assert.equal(late.action, "pick");
+
+  await broker.handleContent(open("username"), page());
+  await broker.handlePicker({ type: "picker.choose", token: "token-3", login: "a1" }, picker());
+  assert.equal(
+    (await broker.handleContent(open("password"), page(SITE, { tab: 9 }))).action,
+    "pick",
+  );
+});
+
+test("the list says when the login frame's site isn't the address bar's", async () => {
+  const { broker } = setup({ top: "https://shop.example" });
+  await broker.handleContent(open(), page(SITE, { frame: 2 }));
+  const shown = await broker.handlePicker({ type: "picker.accounts", token: "token-1" }, picker());
+  assert.equal(shown.site, "example.com");
+  assert.equal(shown.inside, "shop.example");
+
+  const { broker: unknownTop } = setup({ top: null });
+  await unknownTop.handleContent(open(), page(SITE, { frame: 2 }));
+  const s2 = await unknownTop.handlePicker({ type: "picker.accounts", token: "token-1" }, picker());
+  assert.equal(s2.inside, "another site");
+
+  const { broker: same } = setup();
+  await same.handleContent(open(), page());
+  const s3 = await same.handlePicker({ type: "picker.accounts", token: "token-1" }, picker());
+  assert.equal(s3.inside, null);
+});
+
+test("helper errors become a short message; replies of the wrong shape are rejected", async () => {
+  const { broker } = setup();
+  const failing = createLoginBroker({
+    extensionId: EXT,
+    askHost: async () => ({ status: "error", name: "NotAllowedError", message: "No drive." }),
+    sendToFrame: () => {},
+    askTopOrigin: async () => null,
+  });
+  assert.deepEqual(await failing.handleContent(open(), page()), {
+    action: "error",
+    message: "No drive.",
+  });
+  assert.ok(broker);
+  assert.equal(
+    isValidAccountsReply({ status: "ok", accounts: [{ id: "a", username: "" }] }),
+    false,
+  );
+  assert.equal(isValidAccountsReply({ status: "ok", accounts: [{ id: 1, username: "u" }] }), false);
+  assert.equal(isValidFillReply({ status: "ok", username: "u" }), false);
+  assert.equal(siteName("https://example.com:8443"), "example.com:8443");
+  assert.equal(siteName("not a url"), null);
+});
+
+test("closing the list tells the frame; a closed tab forgets its tokens", async () => {
+  const { broker, sent } = setup();
+  await broker.handleContent(open(), page(SITE, { frame: 4 }));
+  await broker.handlePicker({ type: "picker.close", token: "token-1" }, picker());
+  assert.deepEqual(sent, [
+    { tabId: 7, frameId: 4, message: { type: "logins.close", token: "token-1" } },
+  ]);
+  await broker.handleContent(open(), page());
+  broker.forgetTab(7);
+  const r = await broker.handlePicker({ type: "picker.accounts", token: "token-2" }, picker());
+  assert.equal(r.ok, false);
+});

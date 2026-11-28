@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: frame covered by the page</title>
+        <link rel="stylesheet" href="/tools/test-pages/pages.css" />
+        <style>
+            .wrap {
+                position: relative;
+                width: 420px;
+                height: 300px;
+            }
+            .cover {
+                position: absolute;
+                inset: 0;
+                background: rgba(255, 230, 0, 0.6);
+                pointer-events: none;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Frame covered by the page: PlugPass must refuse</h1>
+        <p>A see-through layer covers the frame but lets clicks through (a clickjacking setup).</p>
+        <div class="wrap">
+            <iframe id="login-frame" width="420" height="300"></iframe>
+            <div class="cover"></div>
+        </div>
+        <script src="/tools/test-pages/frame-src.js"></script>
+    </body>
+</html>

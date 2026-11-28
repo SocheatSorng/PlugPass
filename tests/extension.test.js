@@ -28,13 +28,33 @@ test("manifest is MV3 and asks only for native messaging", () => {
   assert.deepEqual(manifest.permissions, ["nativeMessaging"]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.optional_permissions, undefined);
-  assert.equal(manifest.web_accessible_resources, undefined);
   assert.equal(manifest.externally_connectable, undefined);
 });
 
-test("content scripts run only on Google sign-in pages (and webauthn.io), top frame only", () => {
-  assert.equal(manifest.content_scripts.length, 2);
-  for (const cs of manifest.content_scripts) {
+test("only the account list page may be shown inside web pages, and only on https", () => {
+  assert.deepEqual(manifest.web_accessible_resources, [
+    { resources: ["picker.html"], matches: ["https://*/*"] },
+  ]);
+});
+
+test("saved logins: one content script on https pages in every frame, isolated world, after load", () => {
+  const logins = manifest.content_scripts.filter((cs) => cs.js.includes("src/logins.js"));
+  assert.deepEqual(logins, [
+    {
+      matches: ["https://*/*"],
+      js: ["src/detect.js", "src/logins.js"],
+      run_at: "document_idle",
+      all_frames: true,
+    },
+  ]);
+  assert.equal(logins[0].match_about_blank, undefined); // about:blank / data: frames get nothing
+  assert.equal(logins[0].match_origin_as_fallback, undefined);
+});
+
+test("WebAuthn content scripts run only on Google sign-in pages (and webauthn.io), top frame only", () => {
+  const webauthn = manifest.content_scripts.filter((cs) => !cs.js.includes("src/logins.js"));
+  assert.equal(webauthn.length, 2);
+  for (const cs of webauthn) {
     assert.deepEqual(cs.matches, ALLOWED_PAGES);
     assert.equal(cs.all_frames, false);
     assert.equal(cs.run_at, "document_start");

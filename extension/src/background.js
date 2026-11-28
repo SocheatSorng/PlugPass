@@ -1,8 +1,61 @@
-// PlugPass service worker: receives WebAuthn requests from the content script and forwards them to
-// the helper app over native messaging, adding the page's origin as the browser reports it.
+// PlugPass service worker.
+// - WebAuthn: receives requests from the Google-page content script and forwards them to the helper
+//   app over native messaging, adding the page's origin as the browser reports it.
+// - Saved logins: one long-lived port to the helper app (connectNative), so the PIN is asked once and
+//   the helper stays unlocked until the drive is pulled, the PC locked or the browser closed. See
+//   logins-bg.js for who may ask for what.
 import { HOST_NAME, isValidHostReply, isValidPageRequest, fallbackReply } from "./protocol.js";
+import { createLoginBroker } from "./logins-bg.js";
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+let port = null;
+let seq = 0;
+const pending = new Map(); // seq -> resolve
+
+function askHost(request) {
+  if (!port) {
+    port = chrome.runtime.connectNative(HOST_NAME);
+    port.onMessage.addListener((reply) => {
+      const resolve = reply && pending.get(reply.seq);
+      if (resolve) {
+        pending.delete(reply.seq);
+        resolve(reply);
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      port = null;
+      for (const resolve of pending.values()) {
+        resolve({
+          status: "error",
+          name: "NotAllowedError",
+          message: "The PlugPass helper app stopped.",
+        });
+      }
+      pending.clear();
+    });
+  }
+  return new Promise((resolve) => {
+    seq += 1;
+    pending.set(seq, resolve);
+    port.postMessage({ ...request, seq });
+  });
+}
+
+const broker = createLoginBroker({
+  extensionId: chrome.runtime.id,
+  askHost,
+  sendToFrame: (tabId, frameId, message) => {
+    chrome.tabs.sendMessage(tabId, message, { frameId }).catch(() => {});
+  },
+  askTopOrigin: (tabId) =>
+    chrome.tabs
+      .sendMessage(tabId, { type: "logins.whoami" }, { frameId: 0 })
+      .then((r) => (typeof r === "string" ? r : null))
+      .catch(() => null),
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => broker.forgetTab(tabId));
+
+function handleWebAuthn(msg, sender, sendResponse) {
   // Only our own content scripts, in a tab's top frame, with a browser-supplied origin.
   if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 || !sender.origin) {
     return false;
@@ -18,4 +71,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     )
     .catch(() => sendResponse(fallbackReply("The PlugPass helper app is not installed.")));
   return true; // reply comes asynchronously
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const type = msg && typeof msg.type === "string" ? msg.type : "";
+  if (type.startsWith("logins.")) {
+    broker.handleContent(msg, sender).then(sendResponse);
+    return true;
+  }
+  if (type.startsWith("picker.")) {
+    broker.handlePicker(msg, sender).then(sendResponse);
+    return true;
+  }
+  return handleWebAuthn(msg, sender, sendResponse);
 });
