@@ -39,7 +39,8 @@ function setup({ top = SITE } = {}) {
         ? { status: "ok", username: l.username, password: l.password }
         : { status: "error", name: "NotFoundError", message: "No saved login for this site." };
     },
-    sendToFrame: (tabId, frameId, message) => sent.push({ tabId, frameId, message }),
+    sendToFrame: (tabId, { frameId, documentId }, message) =>
+      sent.push(documentId ? { tabId, frameId, documentId, message } : { tabId, frameId, message }),
     askTopOrigin: async () => top,
     now: () => clock,
     newToken: () => `token-${++n}`,
@@ -243,4 +244,14 @@ test("closing the list tells the frame; a closed tab forgets its tokens", async 
   broker.forgetTab(7);
   const r = await broker.handlePicker({ type: "picker.accounts", token: "token-2" }, picker());
   assert.equal(r.ok, false);
+});
+
+test("the fill goes to the exact document that asked (a navigated frame gets nothing)", async () => {
+  const { broker, sent } = setup();
+  await broker.handleContent(open(), { ...page(SITE, { frame: 5 }), documentId: "doc-1" });
+  await broker.handlePicker({ type: "picker.choose", token: "token-1", login: "a1" }, picker());
+  assert.equal(sent[0].documentId, "doc-1");
+  assert.equal(sent[0].frameId, 5);
+  const bad = await broker.handleContent(open(), { ...page(), documentId: 42 });
+  assert.equal(bad.action, "error");
 });

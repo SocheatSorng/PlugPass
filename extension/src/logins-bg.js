@@ -54,7 +54,7 @@ function fieldsFor(need, login) {
 export function createLoginBroker({
   extensionId,
   askHost, // (request) => Promise<reply>   request = { type, origin, login? }
-  sendToFrame, // (tabId, frameId, message) => void
+  sendToFrame, // (tabId, { frameId, documentId }, message) => void
   askTopOrigin, // (tabId) => Promise<string | null>  the tab's top frame origin, from our content script
   now = Date.now,
   newToken = () => crypto.randomUUID(),
@@ -70,6 +70,7 @@ export function createLoginBroker({
       Number.isInteger(sender.tab.id) &&
       Number.isInteger(sender.frameId) &&
       typeof sender.origin === "string" &&
+      (sender.documentId === undefined || typeof sender.documentId === "string") &&
       !sender.origin.startsWith("chrome-extension:")
     );
   }
@@ -84,6 +85,10 @@ export function createLoginBroker({
     } catch {
       return false;
     }
+  }
+
+  function target(t) {
+    return { frameId: t.frameId, documentId: t.documentId };
   }
 
   function liveToken(token, tabId) {
@@ -148,6 +153,7 @@ export function createLoginBroker({
     tokens.set(token, {
       tabId,
       frameId: sender.frameId,
+      documentId: sender.documentId, // the exact document: a navigated frame gets nothing
       origin,
       need,
       accounts: list.accounts.map((a) => ({ id: a.id, username: a.username })),
@@ -176,7 +182,7 @@ export function createLoginBroker({
     }
     if (msg.type === "picker.close") {
       tokens.delete(msg.token);
-      sendToFrame(t.tabId, t.frameId, { type: "logins.close", token: msg.token });
+      sendToFrame(t.tabId, target(t), { type: "logins.close", token: msg.token });
       return { ok: true };
     }
     if (msg.type === "picker.choose" && t.accounts.some((a) => a.id === msg.login)) {
@@ -184,7 +190,7 @@ export function createLoginBroker({
       const fields = await fill(t.origin, msg.login, t.need, t.tabId);
       sendToFrame(
         t.tabId,
-        t.frameId,
+        target(t),
         fields
           ? { type: "logins.fill", token: msg.token, ...fields }
           : { type: "logins.close", token: msg.token, message: ERROR_MESSAGE },

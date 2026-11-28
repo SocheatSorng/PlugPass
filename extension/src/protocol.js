@@ -2,6 +2,14 @@
 // The helper app is registered under this name; see docs/spec.md.
 export const HOST_NAME = "com.plugpass.host";
 
+// Pages whose security-key (WebAuthn) requests PlugPass handles: the bridge content script's matches
+// in manifest.json, as origins (tests/extension.test.js keeps the two in step).
+export const WEBAUTHN_ORIGINS = [
+  "https://accounts.google.com",
+  "https://myaccount.google.com",
+  "https://webauthn.io",
+];
+
 // The helper app refuses requests larger than this (host/src/NativeHost.cs, MaxRequestBytes).
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 

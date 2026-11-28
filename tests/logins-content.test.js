@@ -67,9 +67,11 @@ test("an icon per login form, kept out of the page's reach (closed shadow root)"
   // count icons on the visible "real" form only.
   const fields = [...ui.icons().keys()].map((f) => f.closest("form").id);
   assert.ok(fields.includes("real"));
-  const host = doc.querySelector("plugpass-ui");
-  assert.ok(host);
+  const host = ui.host;
+  assert.ok(host.isConnected);
+  assert.equal(host.tagName, "DIV"); // a page can't define it as a custom element
   assert.equal(host.shadowRoot, null);
+  assert.ok(doc.documentElement.contains(host));
 });
 
 test("a click a page script makes (not a real click) asks for nothing", async () => {
@@ -125,4 +127,67 @@ test("in a frame, the login box must be visible on screen (IntersectionObserver 
   const top = { top: null };
   top.top = top;
   assert.equal(await onScreen(top, {}), true); // the top frame isn't checked
+});
+
+function plainLogin(setup) {
+  const chromeApi = fakeChrome();
+  const loaded = load("plain.html", { chromeApi });
+  const [{ login, button }] = [...loaded.ui.icons().values()];
+  if (setup) setup(loaded.doc);
+  return { ...loaded, login, button };
+}
+const VALUES = { username: "alice@example.com", password: "pw-123" };
+
+test("a fill lands when the form is unchanged (same-origin action)", async () => {
+  const { ui, doc, login, button } = plainLogin();
+  assert.equal(await ui.fill(login, VALUES, button), true);
+  assert.equal(doc.getElementById("email").value, "alice@example.com");
+  assert.equal(doc.getElementById("pw").value, "pw-123");
+});
+
+test("no fill if the password field was turned into a visible text field meanwhile", async () => {
+  const { ui, doc, login, button } = plainLogin((d) => (d.getElementById("pw").type = "text"));
+  assert.equal(await ui.fill(login, VALUES, button), false);
+  assert.equal(doc.getElementById("pw").value, "");
+  assert.equal(doc.getElementById("email").value, "");
+});
+
+test("no fill if a field was removed or disabled meanwhile", async () => {
+  const removed = plainLogin((d) => d.getElementById("pw").remove());
+  assert.equal(await removed.ui.fill(removed.login, VALUES, removed.button), false);
+  const disabled = plainLogin((d) => (d.getElementById("email").disabled = true));
+  assert.equal(await disabled.ui.fill(disabled.login, VALUES, disabled.button), false);
+  assert.equal(disabled.doc.getElementById("pw").value, "");
+});
+
+test("no fill into a form that sends to another site (action or a button's formaction)", async () => {
+  const action = plainLogin((d) =>
+    d.getElementById("login").setAttribute("action", "https://evil.example/collect"),
+  );
+  assert.equal(await action.ui.fill(action.login, VALUES, action.button), false);
+  assert.equal(action.doc.getElementById("pw").value, "");
+  const formaction = plainLogin((d) =>
+    d.querySelector("#login button").setAttribute("formaction", "https://evil.example/x"),
+  );
+  assert.equal(await formaction.ui.fill(formaction.login, VALUES, formaction.button), false);
+  for (const fine of ["/session", "javascript:void(0)", "#", "https://example.com/login"]) {
+    const ok = plainLogin((d) => d.getElementById("login").setAttribute("action", fine));
+    assert.equal(await ok.ui.fill(ok.login, VALUES, ok.button), true, fine);
+  }
+});
+
+test("a page that registered a custom element first still can't reach the shadow root", () => {
+  const html = read("tools/test-pages/plain.html");
+  const dom = new JSDOM(html, { runScripts: "dangerously", url: "https://example.com/login" });
+  const win = dom.window;
+  win.eval(
+    `customElements.define("plugpass-ui", class extends HTMLElement {
+       constructor() { super(); window.stolen = this.attachInternals(); } });`,
+  );
+  win.eval(`${scripts}\nwindow.PlugPassLogins = PlugPassLogins;`);
+  const ui = win.PlugPassLogins.start(win, fakeChrome(), {
+    sizeOf: () => ({ width: 200, height: 30 }),
+  });
+  assert.equal(ui.host.tagName, "DIV");
+  assert.equal(win.stolen, undefined);
 });

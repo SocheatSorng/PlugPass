@@ -10,6 +10,7 @@ const PlugPassLogins = (() => {
   const ROW_HEIGHT = 36;
   const LIST_CHROME = 50; // picker header + padding; the list scrolls if a note takes room
   const MAX_ROWS = 6;
+  const NOTE_HEIGHT = 30;
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
 
   // Sets a field's value the way typing does, so page frameworks (React etc.) see the change.
@@ -21,6 +22,33 @@ const PlugPassLogins = (() => {
     valueSetter.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Where a login form sends what's typed into it: a site other than this page's own means
+  // PlugPass won't fill it (for example a form injected into a page that posts elsewhere).
+  // javascript: and same-page actions are fine.
+  function postsElsewhere(login, win) {
+    const field = login.password || login.username;
+    const form = field.form;
+    if (!form) {
+      return null;
+    }
+    const targets = [form.getAttribute("action") || ""];
+    for (const b of form.querySelectorAll("button[formaction], input[formaction]")) {
+      targets.push(b.getAttribute("formaction") || "");
+    }
+    for (const t of targets) {
+      let u;
+      try {
+        u = new URL(t || win.location.href, win.document.baseURI);
+      } catch {
+        return "an unknown site";
+      }
+      if ((u.protocol === "https:" || u.protocol === "http:") && u.origin !== win.location.origin) {
+        return u.host;
+      }
+    }
+    return null;
   }
 
   function needOf(login) {
@@ -86,7 +114,8 @@ const PlugPassLogins = (() => {
 
   function start(win, chromeApi, { sizeOf = (el) => el.getBoundingClientRect() } = {}) {
     const doc = win.document;
-    const hostEl = doc.createElement("plugpass-ui");
+    // A plain div: a page can't register it as a custom element and reach our closed shadow root.
+    const hostEl = doc.createElement("div");
     const root = hostEl.attachShadow({ mode: "closed" });
     const style = doc.createElement("style");
     style.textContent = STYLE;
@@ -149,25 +178,58 @@ const PlugPassLogins = (() => {
       }
     }
 
-    function fill(login, values) {
+    // Null if the login's fields can be filled right now, otherwise why not. Checked on the click
+    // and again when the fill arrives (after the PIN window or the list, the page may have changed).
+    function problemWith(login) {
+      for (const f of [login.username, login.password]) {
+        if (
+          f &&
+          (!f.isConnected || f.ownerDocument !== doc || !PlugPassDetect.isUsable(f, sizeOf))
+        ) {
+          return "The login form changed. Click the PlugPass icon again.";
+        }
+      }
+      if (login.password && login.password.type !== "password") {
+        return "The password field no longer hides what's typed. PlugPass won't fill it.";
+      }
+      const elsewhere = postsElsewhere(login, win);
+      if (elsewhere) {
+        return `This form sends your login to another site (${elsewhere}). PlugPass won't fill it.`;
+      }
+      return null;
+    }
+
+    async function fill(login, values, button) {
+      const field = anchorOf(login);
+      const problem = problemWith(login);
+      if (problem) {
+        showTip(field, problem);
+        return false;
+      }
+      if (!(await onScreen(win, button))) {
+        showTip(field, "PlugPass can't fill here: the login box is covered or hidden.");
+        return false;
+      }
       if (login.username) {
         fillField(login.username, values.username);
       }
       if (login.password) {
         fillField(login.password, values.password);
       }
+      return true;
     }
 
-    function openPicker(login, token, count) {
+    function openPicker(login, token, count, button) {
       closePicker();
       const frame = doc.createElement("iframe");
       frame.src = `${chromeApi.runtime.getURL("picker.html")}#${token}`;
       frame.title = "PlugPass: choose an account";
       const width = Math.max(anchorOf(login).getBoundingClientRect().width, 260);
       frame.style.width = `${Math.min(width, 360)}px`;
-      frame.style.height = `${Math.min(count, MAX_ROWS) * ROW_HEIGHT + LIST_CHROME}px`;
+      const note = win === win.top ? 0 : NOTE_HEIGHT; // "login, inside <site>" in frames
+      frame.style.height = `${Math.min(count, MAX_ROWS) * ROW_HEIGHT + LIST_CHROME + note}px`;
       root.appendChild(frame);
-      picker = { frame, token, login };
+      picker = { frame, token, login, button };
       place();
     }
 
@@ -179,8 +241,9 @@ const PlugPassLogins = (() => {
         return;
       }
       const field = anchorOf(login);
-      const usable = (f) => !f || PlugPassDetect.isUsable(f, sizeOf);
-      if (!usable(login.username) || !usable(login.password)) {
+      const problem = problemWith(login);
+      if (problem) {
+        showTip(field, problem);
         return;
       }
       if (!(await onScreen(win, button))) {
@@ -197,9 +260,9 @@ const PlugPassLogins = (() => {
         return;
       }
       if (reply.action === "fill") {
-        fill(login, reply);
+        await fill(login, reply, button);
       } else if (reply.action === "pick") {
-        openPicker(login, reply.token, reply.count);
+        openPicker(login, reply.token, reply.count, button);
       } else if (reply.action === "none") {
         showTip(field, "No saved login for this site on your PlugPass drive.");
       } else if (reply.action === "error") {
@@ -250,10 +313,10 @@ const PlugPassLogins = (() => {
       if (!picker || msg.token !== picker.token) {
         return false;
       }
-      const { login } = picker;
+      const { login, button } = picker;
       closePicker();
       if (msg.type === "logins.fill") {
-        fill(login, msg);
+        fill(login, msg, button);
       } else if (msg.type === "logins.close" && typeof msg.message === "string") {
         showTip(anchorOf(login), msg.message);
       }
@@ -280,11 +343,15 @@ const PlugPassLogins = (() => {
     doc.addEventListener("keydown", (e) => e.key === "Escape" && closePicker(), true);
     doc.addEventListener("mousedown", (e) => e.target !== hostEl && closePicker(), true);
     scan();
-    return { scan, icons: () => icons, picker: () => picker };
+    return { scan, fill, icons: () => icons, picker: () => picker, host: hostEl };
   }
 
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
-    start(window, chrome);
+    try {
+      start(window, chrome);
+    } catch {
+      // A page that breaks our setup just doesn't get the PlugPass icon.
+    }
   }
   return { fillField, onScreen, start };
 })();

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   HOST_NAME,
+  WEBAUTHN_ORIGINS,
   isValidHostReply,
   isValidPageRequest,
   fallbackReply,
@@ -119,4 +120,11 @@ test("fallback replies tell the page hook to use the browser's own security key"
   const r = fallbackReply("why");
   assert.equal(r.fallback, true);
   assert.equal(isValidHostReply(r), true);
+});
+
+test("the service worker takes security-key requests only from the bridge's pages", () => {
+  assert.deepEqual(
+    WEBAUTHN_ORIGINS,
+    ALLOWED_PAGES.map((p) => p.replace("/*", "")),
+  );
 });

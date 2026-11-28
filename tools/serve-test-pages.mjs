@@ -29,7 +29,12 @@ const HARNESS = [
 const PICKER_HARNESS = `<script src="/tools/test-pages/fake-chrome.js"></script>`;
 const PICKER_SCRIPT = `<script src="src/picker.js">`;
 
-async function handle(req, res) {
+async function handle(req, res, port) {
+    // Only this PC's own names for the server (no DNS-rebinding tricks).
+    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) {
+        res.writeHead(421).end("Wrong host");
+        return;
+    }
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname === "/" ? "/tools/test-pages/index.html" : url.pathname;
     const file = normalize(join(root, decodeURIComponent(path)));
@@ -59,6 +64,6 @@ async function handle(req, res) {
 
 for (const port of PORTS) {
     createServer((req, res) => {
-        handle(req, res).catch(() => res.writeHead(500).end());
+        handle(req, res, port).catch(() => res.writeHead(500).end());
     }).listen(port, "127.0.0.1", () => console.log(`Test pages: http://127.0.0.1:${port}/`));
 }

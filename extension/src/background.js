@@ -4,9 +4,16 @@
 // - Saved logins: one long-lived port to the helper app (connectNative), so the PIN is asked once and
 //   the helper stays unlocked until the drive is pulled, the PC locked or the browser closed. See
 //   logins-bg.js for who may ask for what.
-import { HOST_NAME, isValidHostReply, isValidPageRequest, fallbackReply } from "./protocol.js";
+import {
+  HOST_NAME,
+  WEBAUTHN_ORIGINS,
+  isValidHostReply,
+  isValidPageRequest,
+  fallbackReply,
+} from "./protocol.js";
 import { createLoginBroker } from "./logins-bg.js";
 
+const HOST_TIMEOUT_MS = 4 * 60 * 1000;
 let port = null;
 let seq = 0;
 const pending = new Map(); // seq -> resolve
@@ -35,16 +42,31 @@ function askHost(request) {
   }
   return new Promise((resolve) => {
     seq += 1;
-    pending.set(seq, resolve);
-    port.postMessage({ ...request, seq });
+    const mine = seq;
+    // The PIN window waits up to 3 minutes; past that the helper is stuck: give up.
+    const timer = setTimeout(() => {
+      if (pending.delete(mine)) {
+        resolve({
+          status: "error",
+          name: "TimeoutError",
+          message: "The PlugPass helper app didn't answer.",
+        });
+      }
+    }, HOST_TIMEOUT_MS);
+    pending.set(mine, (reply) => {
+      clearTimeout(timer);
+      resolve(reply);
+    });
+    port.postMessage({ ...request, seq: mine });
   });
 }
 
 const broker = createLoginBroker({
   extensionId: chrome.runtime.id,
   askHost,
-  sendToFrame: (tabId, frameId, message) => {
-    chrome.tabs.sendMessage(tabId, message, { frameId }).catch(() => {});
+  sendToFrame: (tabId, { frameId, documentId }, message) => {
+    const options = documentId ? { documentId } : { frameId };
+    chrome.tabs.sendMessage(tabId, message, options).catch(() => {});
   },
   askTopOrigin: (tabId) =>
     chrome.tabs
@@ -57,7 +79,13 @@ chrome.tabs.onRemoved.addListener((tabId) => broker.forgetTab(tabId));
 
 function handleWebAuthn(msg, sender, sendResponse) {
   // Only our own content scripts, in a tab's top frame, with a browser-supplied origin.
-  if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 || !sender.origin) {
+  // ...and only from the pages the WebAuthn bridge runs on (the logins script runs everywhere).
+  if (
+    sender.id !== chrome.runtime.id ||
+    !sender.tab ||
+    sender.frameId !== 0 ||
+    !WEBAUTHN_ORIGINS.includes(sender.origin)
+  ) {
     return false;
   }
   if (!isValidPageRequest(msg)) {

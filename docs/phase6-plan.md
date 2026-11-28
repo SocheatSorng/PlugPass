@@ -119,6 +119,15 @@ extension only** (`bin\test\extension\`) also matches `http://localhost` and `ht
 Lint, build, all tests; `/security-review` (security-auditor agent) of the extension changes; fix all
 must-fix items with tests. Write `docs/phase6-manual-test.md`.
 
+**Result (2026-11-28):** browser check with the `?harness` fake extension in a real Chromium: icon,
+list and fill on the plain and React-style pages; a visible cross-origin frame fills (with the "login,
+inside ..." note); a frame covered by a see-through layer and a frame at opacity 0.2 are refused.
+Security review (security-auditor agent): nothing must-fix. Fixed, with tests: the icon's host is a
+plain `div` (a page-defined custom element could reach the closed shadow root); fields, form target and
+(in frames) visibility are re-checked when the fill arrives; no fill into a form that sends to another
+site; the security-key path only takes messages from the Google/webauthn.io pages; fills go to the exact
+document (`documentId`); helper requests time out; the dev server checks the Host header.
+
 ### Task 8: owner's real test (you, with my steps)
 In your normal browser profile (decision 4), with your OK: re-register the helper (it's a changed exe),
 load the extension, add one test login and one login for a real site of your choice with
@@ -148,6 +157,11 @@ checks; results recorded in this file.
    shipped, checked by `npm audit`). *Or:* hand-written fake DOM objects (no new dependency, weaker tests).
 4. **Browser for your real test:** *Recommended:* a new, separate Brave profile with no other
    extensions or saved passwords. *Or:* your normal profile.
+
+**Changed 2026-11-28 (decision 2):** the browser only ever talks to the registered *real* helper, which
+refuses `http://`, and the test helper must never be registered. So the local test pages are used with
+the automated tests and the `?harness` fake extension (`node tools/serve-test-pages.mjs`); the owner's
+real test covers real `https://` sites only. No test build of the extension is made.
 
 **Decided 2026-11-28:** 1 temporary DPAPI file on this PC; 2 `http://localhost` only in the test
 extension build; 3 add `jsdom` as a dev dependency; 4 **the owner's normal browser profile**. For 4,
