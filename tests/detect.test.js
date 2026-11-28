@@ -10,8 +10,14 @@ const detectSource = read("extension/src/detect.js");
 const css = read("tools/test-pages/pages.css");
 
 function load(page) {
-  const html = read(`tools/test-pages/${page}`).replace("</head>", `<style>${css}</style></head>`);
-  const dom = new JSDOM(html, { runScripts: "outside-only" });
+  return detect(read(`tools/test-pages/${page}`));
+}
+
+function detect(html, url = "https://example.com/") {
+  html = html.includes("</head>")
+    ? html.replace("</head>", `<style>${css}</style></head>`)
+    : `<style>${css}</style>${html}`;
+  const dom = new JSDOM(html, { runScripts: "outside-only", url });
   dom.window.eval(`${detectSource}\nwindow.PlugPassDetect = PlugPassDetect;`);
   const win = dom.window;
   const sizeOf = (el) => {
@@ -45,4 +51,39 @@ test("hidden, invisible, transparent, tiny and [hidden] decoys are never picked"
 
 test("search, sign-up, change-password, disabled and other forms are not logins", () => {
   assert.deepEqual(load("not-login.html"), []);
+});
+
+// A single email box is only the first step of a login when something says "sign in".
+const EMAIL_ONLY = (attrs = "", button = "Continue") =>
+  `<form ${attrs}><input id="u" name="email" type="email" /><button>${button}</button></form>`;
+
+test("one email box counts as a login step only with a sign-in sign", () => {
+  const step = [{ username: "u", password: null }];
+  assert.deepEqual(detect(EMAIL_ONLY()), [], "no sign at all");
+  assert.deepEqual(detect(EMAIL_ONLY("", "Sign in")), step, "button says sign in");
+  assert.deepEqual(detect(EMAIL_ONLY('action="/login"')), step, "form posts to /login");
+  assert.deepEqual(detect(EMAIL_ONLY('name="signIn"')), step, "form named signIn");
+  assert.deepEqual(detect(EMAIL_ONLY(), "https://example.com/ap/signin?x=1"), step, "page address");
+  assert.deepEqual(
+    detect(`<form><input id="u" autocomplete="username" /><button>Next</button></form>`),
+    step,
+    "autocomplete=username",
+  );
+  assert.deepEqual(
+    detect(`<form><input id="u" name="loginfmt" type="email" /><button>Next</button></form>`),
+    step,
+    "field named for login",
+  );
+});
+
+test("sign-up and subscribe boxes are never a login step, even on a sign-in page", () => {
+  for (const [attrs, button] of [
+    ['action="/signup"', "Continue"],
+    ["", "Sign up for GitHub"],
+    ["", "Create account"],
+    ["", "Subscribe"],
+    ['id="newsletter"', "Sign in"],
+  ]) {
+    assert.deepEqual(detect(EMAIL_ONLY(attrs, button), "https://example.com/login"), [], button);
+  }
 });

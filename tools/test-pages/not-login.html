@@ -22,6 +22,24 @@
             <input name="user" disabled /><input name="pass" type="password" disabled />
         </form>
         <form id="newsletter"><input name="city" placeholder="City" /><input name="zip" /></form>
+        <!-- One email box that is not the first step of a login (like github.com's home page). -->
+        <form id="signup-email" action="/signup?source=home">
+            <input
+                name="user_email"
+                type="email"
+                autocomplete="email"
+                placeholder="Enter your email"
+            />
+            <button type="submit">Sign up for GitHub</button>
+        </form>
+        <form id="subscribe">
+            <input name="email" type="email" placeholder="Your email" />
+            <button type="submit">Subscribe</button>
+        </form>
+        <form id="contact">
+            <input name="email" type="email" />
+            <button type="submit">Send</button>
+        </form>
         <script src="pages.js"></script>
     </body>
 </html>

@@ -9,6 +9,10 @@ const PlugPassDetect = (() => {
   const TEXT_TYPES = new Set(["text", "email", "tel", ""]);
   const USERNAME_HINT = /user|e-?mail|login|account|phone|ident/i;
   const NOT_USERNAME = /search|query|captcha|otp|code|coupon|promo|zip|postal|city/i;
+  const SIGN_IN = /log[\s_-]?in|sign[\s_-]?in|log[\s_-]?on|auth|session|sso/i;
+  const NOT_SIGN_IN =
+    /sign[\s_-]?up|regist|subscri|newsletter|join|create|wait[\s_-]?list|get[\s_-]?started|trial|enrol/i;
+  const LOGIN_FIELD = /login|logon|signin|ident|username|user[\s_-]?id/i;
   const MIN_SIZE = 4; // px; smaller fields are treated as hidden
 
   function hints(el) {
@@ -87,8 +91,22 @@ const PlugPassDetect = (() => {
     return text.length ? text[text.length - 1] : null;
   }
 
+  // What a form says about itself: its action, name, id, class and label, and its buttons' text.
+  function formWords(form) {
+    if (!form) {
+      return "";
+    }
+    const words = ["action", "name", "id", "class", "aria-label"].map((a) => form.getAttribute(a));
+    for (const b of form.querySelectorAll("button, input[type=submit], input[type=button]")) {
+      words.push(b.textContent, b.getAttribute("value"), b.getAttribute("aria-label"));
+    }
+    return words.filter(Boolean).join(" ");
+  }
+
   // A form with no password field and a single text field that looks like a username: the first
-  // step of a two-step login.
+  // step of a two-step login. One email box alone is just as often a sign-up or newsletter box, so it
+  // also needs a sign that it's a sign-in (autocomplete="username", "sign in" on the form, its button
+  // or the page address, a field named for login), and never counts with a sign-up sign.
   function usernameOnly(fields) {
     const text = fields.filter(isTextField);
     if (text.length !== 1) {
@@ -101,7 +119,21 @@ const PlugPassDetect = (() => {
       ac.includes("email") ||
       f.getAttribute("type") === "email" ||
       USERNAME_HINT.test(hints(f));
-    return looksLikeUsername ? f : null;
+    if (!looksLikeUsername) {
+      return null;
+    }
+    const form = f.form || f.closest("form");
+    const words = `${formWords(form)} ${hints(f)}`;
+    if (NOT_SIGN_IN.test(words)) {
+      return null;
+    }
+    const path = (f.ownerDocument.location && f.ownerDocument.location.pathname) || "";
+    const signIn =
+      ac.includes("username") ||
+      SIGN_IN.test(words) ||
+      SIGN_IN.test(path) ||
+      LOGIN_FIELD.test(hints(f));
+    return signIn ? f : null;
   }
 
   function defaultSize(el) {
