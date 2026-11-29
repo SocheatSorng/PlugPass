@@ -146,6 +146,26 @@ namespace PlugPass
             {
                 return Locked(delegate { return UnlockCheck(args[1]); });
             }
+            if (args.Length == 1 && args[0] == "passphrase-check")
+            {
+                // stdin: one passphrase per line; prints "ok" or the problem for each.
+                string line;
+                while ((line = StdIn.ReadLine()) != null)
+                {
+                    Console.WriteLine(Passphrase.Check(line) ?? "ok");
+                }
+                return 0;
+            }
+            if (args.Length == 2 && args[0] == "passphrase-suggest")
+            {
+                Console.WriteLine("bits " + Passphrase.SuggestBits.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)
+                    + " words " + Passphrase.WordCount);
+                for (int i = 0; i < int.Parse(args[1]); i++)
+                {
+                    Console.WriteLine(Passphrase.Suggest());
+                }
+                return 0;
+            }
             if (args.Length == 2 && Array.IndexOf(VaultCommands, args[0]) >= 0)
             {
                 return VaultCommand(args[0], args[1]); // takes KeyLock itself, to open and to write

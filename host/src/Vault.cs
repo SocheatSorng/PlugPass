@@ -69,7 +69,6 @@ namespace PlugPass
         private const int WrapAOffset = 48;
         private const int WrapBOffset = 144;
         private const int WrapLength = 96;
-        internal const int MinPassphraseLength = 12;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("PPVAULT1");
 
         private readonly string _root;
@@ -144,30 +143,11 @@ namespace PlugPass
             }
         }
 
-        // Null when the passphrase is acceptable; otherwise what's wrong with it, in plain words.
-        // (Phase 7 task 4 adds the common-password check.)
+        // Null when the passphrase is acceptable; otherwise what's wrong with it (Passphrase.Check:
+        // length, characters, the common-password list).
         internal static string CheckPassphrase(string passphrase)
         {
-            if (passphrase == null || passphrase.Length < MinPassphraseLength)
-            {
-                return "The passphrase must have at least " + MinPassphraseLength + " characters.";
-            }
-            if (passphrase.Length > MaxField)
-            {
-                return "The passphrase can have at most " + MaxField + " characters.";
-            }
-            foreach (char c in passphrase)
-            {
-                if (char.IsControl(c))
-                {
-                    return "The passphrase can't contain control characters.";
-                }
-            }
-            if (CannotNormalize(passphrase))
-            {
-                return "The passphrase contains characters that can't be used.";
-            }
-            return null;
+            return Passphrase.Check(passphrase);
         }
 
         // Makes a new, empty vault with a random vault key, wrapped under the passphrase (A) and the
