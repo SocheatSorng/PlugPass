@@ -68,6 +68,32 @@ it). On the PC that set up the drive, your PIN opens them. On another PC with Pl
 PlugPass offers to link it so the PIN works again. A wrong passphrase makes the next try wait longer
 (up to 30 seconds). PlugPass can't recover a forgotten passphrase.
 
+### Backup, restore and import
+
+In **Saved logins**:
+
+- **Back up...** saves `PlugPass-backup-<date>.ppbackup` in a folder you choose (another drive, a cloud
+  folder; a folder on the PlugPass drive itself gets a warning). The file is encrypted under a new
+  **recovery code** of 25 letters and digits, shown once in five groups: write it down with the file's
+  date. There is no Copy button. Each backup has its own code, and nothing is ever overwritten (a second
+  backup on the same day is `-2`).
+- **Restore...** reads a backup with its recovery code and adds its logins to the drive. For a login
+  saved in both (same site and username) the newer password is kept; nothing on the drive is deleted.
+  A summary says what was added and updated. Case, spaces and dashes in the code don't matter, and a
+  typo is caught before anything is opened.
+- **Import...** reads the file from the browser's **Export passwords** (Chrome, Edge or Brave), adds its
+  `https://` logins once and skips the rest (`http://`, apps, empty or already saved). PlugPass never
+  deletes, moves or copies that file: **delete it yourself afterwards**, since it holds your passwords
+  in plain text.
+
+If the PC locks or the drive is pulled while the recovery code is on screen, the window closes and the
+code is gone: delete that backup file and make a new one. A `PlugPass-backup-<date>-<letters>.tmp` file
+left in the folder (PlugPass was stopped mid-backup) holds nothing usable and can be deleted.
+
+On a new drive, **Restore a backup...** in the first-time window starts the saved logins from a
+backup (you still choose a new passphrase). The backup holds only website logins; the Google key and
+Windows sign-in are set up again as usual.
+
 ## Windows sign-in (local account)
 
 PlugPass → **Windows sign-in...** (one admin prompt) → type your Windows password → **Turn on**. With the

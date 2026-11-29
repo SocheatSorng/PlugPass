@@ -1,0 +1,3 @@
+url,password,note,username,name
+https://brave.example/,fake-brave-pw-1,,jack,brave.example
+https://Mixed.Case.Example/Path,fake-brave-pw-2,,kim,mixed.case.example

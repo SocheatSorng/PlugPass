@@ -1,0 +1,13 @@
+name,url,username,password,note
+github.com,https://github.com/login,alice@example.com,fake-gh-pw-1,
+example.com,https://www.example.com:8443/account/sign-in?next=/,bob,"fake,with,commas",work account
+quoted.example,https://quoted.example/,carol,"fake ""quoted"" pw","a note
+over two lines"
+plain.example,http://plain.example/login,dave,fake-plain-pw,
+android,android://AbCdEf123456@com.example.app/,erin,fake-android-pw,
+nopass.example,https://nopass.example/,frank,,
+nouser.example,https://nouser.example/,,fake-nouser-pw,
+github.com,https://github.com/,alice@example.com,fake-gh-pw-dup,
+junk row with too few fields
+,,,,
+bad.example,https://exa mple.com/,gina,fake-bad-pw,

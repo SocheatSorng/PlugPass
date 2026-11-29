@@ -157,6 +157,26 @@ namespace PlugPass
                 }
                 return 0;
             }
+            if (args.Length == 2 && args[0] == "recovery-codes")
+            {
+                // Prints that many new recovery codes (the tests check their randomness).
+                for (int i = 0; i < int.Parse(args[1]); i++)
+                {
+                    Console.WriteLine(RecoveryCode.Format(RecoveryCode.New()));
+                }
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "recovery-code-check")
+            {
+                // stdin: one typed code per line; prints the normalised code or the problem.
+                string typed;
+                while ((typed = StdIn.ReadLine()) != null)
+                {
+                    string problem;
+                    Console.WriteLine(RecoveryCode.Normalize(typed, out problem) ?? problem);
+                }
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "passphrase-check")
             {
                 // stdin: one passphrase per line; prints "ok" or the problem for each.
@@ -180,6 +200,14 @@ namespace PlugPass
             if (args.Length == 2 && Array.IndexOf(VaultCommands, args[0]) >= 0)
             {
                 return VaultCommand(args[0], args[1]); // takes KeyLock itself, to open and to write
+            }
+            if (args.Length == 3 && Array.IndexOf(BackupCommands, args[0]) >= 0)
+            {
+                return VaultCommand(args[0], args[1], args[2]);
+            }
+            if (args.Length == 2 && args[0] == "backup-read")
+            {
+                return BackupRead(args[1]);
             }
 #endif
             Console.Error.WriteLine("Usage: PlugPass [setup] | version | install [--quiet] | uninstall [--quiet] | "
@@ -483,13 +511,30 @@ namespace PlugPass
         //   vault-search <dir>       open, query          prints the matches like vault-list
         //   vault-import-spike <dir> open                 moves the phase 6 test logins in
         //   vault-window-lock-test <dir> open             Saved logins window: lock while editing
+        // Phase 9 (backup, restore, import), with a file or folder as the second argument:
+        //   vault-backup <dir> <folder>   open           prints "code <recovery code>" and "file <path>"
+        //   vault-restore <dir> <file>    open, code     prints the summary. On a drive without saved
+        //                                                logins: "new:<PIN>", passphrase, code
+        //   vault-import-csv <dir> <file> open           prints the summary
+        //   backup-read <file>            code           prints the backup's logins like vault-list
+        private static readonly string[] BackupCommands = { "vault-backup", "vault-restore", "vault-import-csv" };
+
         private static int VaultCommand(string command, string root)
+        {
+            return VaultCommand(command, root, null);
+        }
+
+        private static int VaultCommand(string command, string root, string path)
         {
             if (command == "vault-create")
             {
                 return Locked(delegate { return CreateVault(root); });
             }
             string how = StdIn.ReadLine() ?? "";
+            if (command == "vault-restore" && how.StartsWith("new:", StringComparison.Ordinal))
+            {
+                return Locked(delegate { return RestoreNew(root, how.Substring("new:".Length), path); });
+            }
             Vault vault = null;
             byte[] keyId = null;
             byte[] master = null; // kept from a PIN open until the command ends (a passphrase change needs it)
@@ -532,6 +577,10 @@ namespace PlugPass
                     Console.Error.WriteLine("test: waiting before write");
                     Console.Error.Flush();
                     System.Threading.Thread.Sleep(int.Parse(wait));
+                }
+                if (path != null)
+                {
+                    return Locked(delegate { return BackupCommand(command, root, path, vault); });
                 }
                 return Locked(delegate { return ChangeVault(command, root, vault, keyId, master); });
             }
@@ -624,6 +673,117 @@ namespace PlugPass
             {
                 return Fail(7, ex.Message);
             }
+        }
+
+        // Called while holding KeyLock.
+        private static int BackupCommand(string command, string root, string path, Vault vault)
+        {
+            try
+            {
+                switch (command)
+                {
+                    case "vault-backup":
+                        vault.Refresh();
+                        string code;
+                        string file = Backup.Write(path, vault.Entries, out code);
+                        Console.WriteLine("code " + RecoveryCode.Format(code)); // fake data only: the tests need it
+                        Console.WriteLine("file " + file);
+                        return 0;
+                    case "vault-restore":
+                        BackupContents contents;
+                        int code2 = OpenBackup(path, StdIn.ReadLine(), out contents);
+                        if (code2 != 0)
+                        {
+                            return code2;
+                        }
+                        PrintRestore(vault.Merge(contents.Entries, true));
+                        return 0;
+                    case "vault-import-csv":
+                        CsvResult csv = CsvImport.Import(vault, path);
+                        if (csv.Problem != null)
+                        {
+                            return Fail(7, csv.Problem);
+                        }
+                        Console.WriteLine(csv.Summary());
+                        Console.WriteLine(CsvImport.DeleteNotice(path));
+                        return 0;
+                    default:
+                        return Fail(2, "Unknown command.");
+                }
+            }
+            catch (ArgumentException ex)
+            {
+                return Fail(7, ex.Message);
+            }
+        }
+
+        // vault-restore onto a drive without saved logins: stdin (after "new:<PIN>") passphrase, code.
+        private static int RestoreNew(string root, string pin, string file)
+        {
+            string passphrase = StdIn.ReadLine();
+            BackupContents contents;
+            int code = OpenBackup(file, StdIn.ReadLine(), out contents);
+            if (code != 0)
+            {
+                return code;
+            }
+            Vault vault;
+            MergeResult result;
+            string problem = VaultSetup.CreateFromBackup(root, pin, passphrase, passphrase, contents, out vault, out result, out code);
+            if (vault != null)
+            {
+                vault.Lock();
+            }
+            if (problem != null)
+            {
+                return Fail(code, problem);
+            }
+            Console.WriteLine("Created vault");
+            PrintRestore(result);
+            return 0;
+        }
+
+        private static int OpenBackup(string file, string typedCode, out BackupContents contents)
+        {
+            string codeProblem;
+            BackupStatus status;
+            try
+            {
+                status = Backup.Read(file, typedCode, out contents, out codeProblem);
+            }
+            catch (IOException ex)
+            {
+                contents = null;
+                return Fail(6, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                contents = null;
+                return Fail(6, ex.Message);
+            }
+            return status == BackupStatus.Ok ? 0 : Fail(BackupExitCode(status), Backup.Describe(status, codeProblem));
+        }
+
+        private static void PrintRestore(MergeResult r)
+        {
+            Console.WriteLine(r.RestoreSummary());
+            foreach (string login in r.UpdatedLogins)
+            {
+                Console.WriteLine("updated: " + login);
+            }
+        }
+
+        private static int BackupRead(string file)
+        {
+            BackupContents contents;
+            int code = OpenBackup(file, StdIn.ReadLine(), out contents);
+            return code != 0 ? code : PrintEntries(contents.Entries);
+        }
+
+        // 3 the code doesn't open it, 7 a typo in the code, 6 anything wrong with the file.
+        private static int BackupExitCode(BackupStatus status)
+        {
+            return status == BackupStatus.WrongCode ? 3 : status == BackupStatus.BadCode ? 7 : 6;
         }
 
         private static int PrintEntries(List<LoginEntry> entries)

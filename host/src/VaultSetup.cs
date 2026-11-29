@@ -77,6 +77,38 @@ namespace PlugPass
             return null;
         }
 
+        // Decision 2 (phase 9): a drive without saved logins starts from a backup. The caller has
+        // already opened the backup with its code (so a wrong code creates nothing); this creates the
+        // vault with the new passphrase, then merges the backup's logins in. Call while holding
+        // KeyLock. When the merge fails, the new (empty) vault stays and the problem says so.
+        internal static string CreateFromBackup(string root, string pin, string passphrase, string again,
+            BackupContents contents, out Vault vault, out MergeResult result, out int code)
+        {
+            result = null;
+            string problem = Create(root, pin, passphrase, again, out vault, out code);
+            if (problem != null)
+            {
+                return problem;
+            }
+            try
+            {
+                result = vault.Merge(contents.Entries, true);
+                return null;
+            }
+            catch (IOException ex)
+            {
+                code = 6;
+                return "The saved logins were set up, but the backup couldn't be restored: " + ex.Message
+                    + " Open Saved logins and use Restore... to try again.";
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                code = 6;
+                return "The saved logins were set up, but the backup couldn't be restored: " + ex.Message
+                    + " Open Saved logins and use Restore... to try again.";
+            }
+        }
+
         // How many phase 6 test logins wait in spike-logins.bin; -1 when there is no file, -2 when it
         // can't be read.
         internal static int SpikeCount()

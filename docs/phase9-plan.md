@@ -1,6 +1,7 @@
 # Phase 9 plan: backup, restore and import
 
-Status: planned, decisions made 2026-11-29 (below); next: task 1.
+Status: tasks 1-4 and checkpoint A done 2026-11-29 (security review and UI pass, fixes below); next:
+task 5, the owner's test ([phase9-manual-test.md](phase9-manual-test.md)).
 Spec: [spec.md](spec.md) section 3 ("Import", "Backup"), phase 9. Intent:
 [intent/password-manager.md](intent/password-manager.md) ("Backup"). Builds on phase 7 (the vault on the drive,
 the Saved logins window) and phase 8 (save after login), which stay as they are.
@@ -86,8 +87,8 @@ not a refusal.
   skipped.
 - Same origin and username already on the drive (or earlier in the file): skipped and counted, never
   overwritten (decision 4).
-- The CSV is opened read-only and read once into memory; its contents are cleared from our buffers
-  after the import. PlugPass never deletes, moves or copies it, and says: "Delete <file name> now: it
+- The CSV is opened read-only and read once into memory; its bytes are cleared after the import (the
+  decoded .NET strings can't be wiped and stay until the garbage collector reclaims them). PlugPass never deletes, moves or copies it, and says: "Delete <file name> now: it
   holds your passwords in plain text."
 
 **Windows** (helper's own, like phase 7): a backup window (folder, then the recovery code shown once
@@ -167,7 +168,22 @@ first, so no real passwords need exporting if you prefer). I check results read-
 | A stolen backup file is guessed offline | Med | 120-bit random code + PBKDF2 600k: far beyond guessing (unlike a chosen password) |
 | The plain-text CSV is left behind | Med | PlugPass says to delete it, by name; it never copies it; buffers cleared |
 | A crafted CSV or backup file crashes or bloats the helper | Low | Size and row limits before parsing; MAC checked before decrypting; parser fuzz-style tests on junk |
-| Clocks differ between PCs, so "newer" is wrong | Low | Timestamps are UTC; the summary lists updated logins so a surprise is visible; `.bak` keeps the old file |
+| Clocks differ between PCs, so "newer" is wrong | Low | Timestamps are UTC; a backup time more than 5 minutes in the future never wins; the summary lists updated logins so a surprise is visible; `.bak` keeps the old file |
+
+## Checkpoint A review (2026-11-29)
+
+Security review (security-auditor agent), all fixed with tests unless noted:
+- **Must-fix:** a backup entry dated in the future (a PC clock ahead) beat the drive's newer password.
+  Now an incoming time more than 5 minutes ahead never wins, and an added login gets "now".
+- Backup and import no longer hold the key lock during key derivation, folder I/O or CSV parsing
+  (only the vault read and the merge do), so Google sign-in never waits on a slow cloud folder.
+- A merge whose save fails puts the logins back as they are on the drive (nothing unsaved on screen).
+- The backup's JSON limit equals the vault's (8 MB), so any vault can be backed up; "too large"
+  is reported as such, not as a locked vault.
+- CSV records with more than 64 fields are refused before they are built; the restore window
+  catches odd paths.
+- Not changed: PBKDF2 derives 64 bytes (two 600k chains, as specified); harmless with a 120-bit code.
+  The restore summary lists updated logins, not added ones.
 
 ## Decisions for the owner
 

@@ -15,6 +15,9 @@ namespace PlugPass
         private readonly TextBox _again;
         private readonly CheckBox _show;
         private readonly Label _message;
+        private readonly Label _restoreNote;
+        private readonly Button _restore;
+        private BackupContents _backup; // chosen with "Restore a backup...", restored by Create
 
         internal CreateVaultForm(string root)
         {
@@ -78,6 +81,12 @@ namespace PlugPass
             hint.ForeColor = SystemColors.GrayText;
             AddSpanning(layout, hint);
 
+            // Which backup Create will restore, once one is chosen.
+            _restoreNote = NewLabel("");
+            _restoreNote.Name = "restoreNote";
+            _restoreNote.Visible = false;
+            AddSpanning(layout, _restoreNote);
+
             // Keeps its line even when empty, so the window doesn't jump when a message appears.
             _message = NewLabel("");
             _message.ForeColor = Color.FromArgb(196, 43, 28);
@@ -92,6 +101,10 @@ namespace PlugPass
             Button cancel = NewButton("Cancel");
             cancel.Click += delegate { Close(); };
             Button create = NewButton("Create");
+            // Decision 2 (phase 9): a new drive can start from a backup. The backup is opened with
+            // its code first; Create then makes the vault and restores it.
+            _restore = NewButton("Restore a backup...");
+            _restore.Click += delegate { ChooseBackup(create); };
             create.Click += delegate
             {
                 create.Enabled = false; // PBKDF2 takes a moment: no second click meanwhile
@@ -110,7 +123,21 @@ namespace PlugPass
             PinForm.SameWidth(create, cancel);
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(create);
-            AddSpanning(layout, buttons);
+            buttons.Margin = Padding.Empty;
+            // The secondary "Restore a backup..." on the row's left edge, apart from Create and Cancel
+            // on the right (same tab order as before: Cancel, Create, Restore a backup...).
+            TableLayoutPanel row = new TableLayoutPanel();
+            row.AutoSize = true;
+            row.ColumnCount = 2;
+            row.RowCount = 1;
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.Dock = DockStyle.Fill;
+            row.Margin = new Padding(0, 16, 0, 0);
+            _restore.Margin = new Padding(0, 0, 16, 0);
+            row.Controls.Add(buttons, 1, 0);
+            row.Controls.Add(_restore, 0, 0);
+            AddSpanning(layout, row);
 
             Controls.Add(layout);
             AcceptButton = create;
@@ -129,11 +156,33 @@ namespace PlugPass
             _show.Checked = true;
         }
 
+        private void ChooseBackup(Button create)
+        {
+            using (RestoreForm f = new RestoreForm("Your saved logins on this drive start with the logins in the backup. "
+                + "You still choose a new passphrase for them in this window."))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                _backup = f.Contents;
+                int n = _backup.Entries.Count;
+                _restoreNote.Text = "Create will also restore " + n + (n == 1 ? " login" : " logins") + " from "
+                    + System.IO.Path.GetFileName(f.FilePath) + ".";
+                _restoreNote.Visible = true;
+                _message.Text = "";
+                create.Text = "Create and restore";
+                _restore.Text = "Another backup...";
+                _pin.Focus();
+            }
+        }
+
         private void Create()
         {
             Vault vault;
             int code;
             string problem;
+            MergeResult restored = null;
             try
             {
                 Cursor = Cursors.WaitCursor;
@@ -144,12 +193,20 @@ namespace PlugPass
                         _message.Text = "A PlugPass window is open. Finish or close it first.";
                         return;
                     }
-                    problem = VaultSetup.Create(_root, _pin.Text, _passphrase.Text, _again.Text, out vault, out code);
+                    problem = _backup == null
+                        ? VaultSetup.Create(_root, _pin.Text, _passphrase.Text, _again.Text, out vault, out code)
+                        : VaultSetup.CreateFromBackup(_root, _pin.Text, _passphrase.Text, _again.Text, _backup, out vault, out restored, out code);
                 }
             }
             finally
             {
                 Cursor = Cursors.Default;
+            }
+            if (problem != null && vault != null)
+            {
+                // The vault was made but the restore failed: carry on with the (empty) vault and say so.
+                MessageBox.Show(this, problem, "PlugPass", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                problem = null;
             }
             if (problem != null)
             {
@@ -170,6 +227,11 @@ namespace PlugPass
             {
                 shown.ShowDialog(Owner);
             }
+            if (restored != null)
+            {
+                MessageBox.Show(Owner, BackupUi.RestoreMessage(restored), "PlugPass: restored", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            _backup = null;
             Vault = vault;
             DialogResult = DialogResult.OK;
             Close();

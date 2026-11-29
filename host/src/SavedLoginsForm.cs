@@ -34,8 +34,8 @@ namespace PlugPass
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
             Padding = new Padding(16);
-            ClientSize = new Size(640, 420);
-            MinimumSize = new Size(520, 320);
+            ClientSize = new Size(640, 460);
+            MinimumSize = new Size(520, 420);
 
             TableLayoutPanel layout = new TableLayoutPanel();
             layout.ColumnCount = 2;
@@ -124,10 +124,21 @@ namespace PlugPass
             _edit.Click += delegate { EditSelected(); };
             _delete = NewButton("Delete");
             _delete.Click += delegate { DeleteSelected(); };
-            PinForm.SameWidth(add, _edit, _delete);
-            side.Controls.Add(add);
-            side.Controls.Add(_edit);
-            side.Controls.Add(_delete);
+            // Phase 9: backup, restore and import, set apart from the buttons for one login.
+            Button backUp = NewButton("Back up...");
+            backUp.Margin = new Padding(0, 16, 0, 8);
+            backUp.Click += delegate { BackUp(); };
+            Button restore = NewButton("Restore...");
+            restore.Click += delegate { Restore(); };
+            Button import = NewButton("Import...");
+            import.Click += delegate { Import(); };
+            // Stretched to the widest of them, so the column keeps one right edge at any display scale
+            // (text grows a little faster than the buttons' minimum width when scaled).
+            foreach (Button b in new[] { add, _edit, _delete, backUp, restore, import })
+            {
+                b.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+                side.Controls.Add(b);
+            }
             layout.Controls.Add(side, 1, 1);
 
             _status = new Label();
@@ -137,9 +148,10 @@ namespace PlugPass
             layout.Controls.Add(_status, 0, 2);
             Button close = NewButton("Close");
             close.Margin = new Padding(12, 12, 0, 0);
+            close.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; // as wide as the side buttons
             close.Click += delegate { Close(); };
             layout.Controls.Add(close, 1, 2);
-            PinForm.SameWidth(add, _edit, _delete, close);
+            PinForm.SameWidth(add, _edit, _delete, backUp, restore, import, close);
 
             Controls.Add(layout);
             CancelButton = close;
@@ -327,6 +339,158 @@ namespace PlugPass
             }
             string id = e.Id;
             Change(delegate { return _vault.Remove(id) ? null : "That login was deleted meanwhile."; });
+        }
+
+        // Back up...: a folder (a second drive, a cloud folder), then the new recovery code, shown once.
+        private void BackUp()
+        {
+            string folder;
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = "Choose where to save the backup: another drive or a cloud folder, not this PlugPass drive.";
+                d.ShowNewFolderButton = true;
+                if (d.ShowDialog(this) != DialogResult.OK || AfterDialogLockedOut())
+                {
+                    return;
+                }
+                folder = d.SelectedPath;
+            }
+            bool sameDrive = Backup.OnSameDrive(folder, _root);
+            if (sameDrive && (MessageBox.Show(this, "That folder is on this PlugPass drive, so the backup would be lost with the drive.\n\n"
+                    + "Save it there anyway?", "PlugPass", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes || AfterDialogLockedOut()))
+            {
+                return;
+            }
+            // The key lock only to read what is on the drive now; the slow part (key derivation, a
+            // cloud or network folder) runs without it, so the browser's sign-in never waits on it.
+            List<LoginEntry> entries = null;
+            Change(delegate
+            {
+                _vault.Refresh();
+                entries = new List<LoginEntry>(_vault.Entries);
+                return null;
+            });
+            if (entries == null || _lockedOut)
+            {
+                return;
+            }
+            string file;
+            string code;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                file = Backup.Write(folder, entries, out code);
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException))
+                {
+                    throw;
+                }
+                SetStatus("No backup was made: " + ex.Message, true);
+                return;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+            using (RecoveryCodeForm f = new RecoveryCodeForm(file, code, sameDrive))
+            {
+                f.ShowDialog(this);
+            }
+            code = null;
+            if (!AfterDialogLockedOut())
+            {
+                SetStatus("Backed up " + _vault.Entries.Count + (_vault.Entries.Count == 1 ? " login" : " logins")
+                    + " to " + System.IO.Path.GetFileName(file) + ".", false);
+            }
+        }
+
+        // Restore...: a backup file and its code, merged in (newer passwords win, nothing deleted).
+        private void Restore()
+        {
+            using (RestoreForm f = new RestoreForm("Adds the backup's logins to this drive. For a login saved in both, the newer password "
+                + "is kept. Nothing on the drive is deleted."))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK || AfterDialogLockedOut())
+                {
+                    return;
+                }
+                MergeResult result = null;
+                BackupContents contents = f.Contents;
+                Change(delegate { result = _vault.Merge(contents.Entries, true); return null; });
+                if (result != null && !_lockedOut)
+                {
+                    MessageBox.Show(this, BackupUi.RestoreMessage(result), "PlugPass: restored", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    AfterDialogLockedOut();
+                }
+            }
+        }
+
+        // Import...: the browser's "Export passwords" CSV, once. PlugPass never deletes the file.
+        private void Import()
+        {
+            string path;
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Title = "Choose the passwords file exported from Chrome, Edge or Brave";
+                d.Filter = "Passwords files (*.csv)|*.csv|All files (*.*)|*.*";
+                d.CheckFileExists = true;
+                d.Multiselect = false;
+                if (d.ShowDialog(this) != DialogResult.OK || AfterDialogLockedOut())
+                {
+                    return;
+                }
+                path = d.FileName;
+            }
+            // Read and parse without the key lock; only the merge (one save) takes it.
+            CsvResult result = new CsvResult();
+            List<LoginEntry> logins;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                logins = CsvImport.Read(path, result);
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException))
+                {
+                    throw;
+                }
+                SetStatus("Couldn't read that file: " + ex.Message, true);
+                return;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+            if (logins == null)
+            {
+                SetStatus(result.Problem, true);
+                return;
+            }
+            bool merged = false;
+            Change(delegate
+            {
+                CsvImport.Merge(_vault, logins, result);
+                merged = true;
+                return null;
+            });
+            logins.Clear();
+            if (!merged || _lockedOut)
+            {
+                return;
+            }
+            MessageBox.Show(this, result.Summary() + "\n\n" + CsvImport.DeleteNotice(path), "PlugPass: imported",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            AfterDialogLockedOut();
+        }
+
+        private void SetStatus(string text, bool problem)
+        {
+            _status.Text = text;
+            _status.ForeColor = problem ? Color.FromArgb(196, 43, 28) : SystemColors.ControlText;
         }
 
         // After a dialog: true (and the window closes) when a lock happened while it was open.

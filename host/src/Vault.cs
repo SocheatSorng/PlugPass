@@ -899,6 +899,138 @@ namespace PlugPass
             return true;
         }
 
+        // Merges logins from a backup or an import, then saves once (nothing is written when nothing
+        // is added or updated). Each one is matched to the drive's login with the same origin and
+        // username (exact): none -> added (with a new id); the same password -> unchanged; another
+        // password -> replaced only when newerWins and its "updated" is newer than the drive's (the
+        // drive's .bak keeps the previous file). Nothing on the drive is deleted. Invalid logins are
+        // skipped and counted, and the vault never grows past MaxEntries. An incoming timestamp that
+        // is missing, bad or in the future (a PC whose clock ran ahead) never wins a comparison, and
+        // an added login gets now instead. When the save fails, the entries are put back as they were
+        // on the drive. Call while holding KeyLock.
+        internal MergeResult Merge(IEnumerable<LoginEntry> incoming, bool newerWins)
+        {
+            RequireUnlocked();
+            Reload(); // keep what another window saved since this one opened
+            List<LoginEntry> before = Snapshot(Entries);
+            try
+            {
+                MergeResult result = MergeInto(incoming, newerWins);
+                if (result.Changed)
+                {
+                    Save();
+                }
+                return result;
+            }
+            catch
+            {
+                Entries = before; // nothing unsaved stays on screen
+                throw;
+            }
+        }
+
+        private static List<LoginEntry> Snapshot(List<LoginEntry> entries)
+        {
+            List<LoginEntry> copy = new List<LoginEntry>(entries.Count);
+            foreach (LoginEntry e in entries)
+            {
+                LoginEntry c = new LoginEntry();
+                c.Id = e.Id;
+                c.Origin = e.Origin;
+                c.Username = e.Username;
+                c.Password = e.Password;
+                c.Created = e.Created;
+                c.Updated = e.Updated;
+                copy.Add(c);
+            }
+            return copy;
+        }
+
+        private MergeResult MergeInto(IEnumerable<LoginEntry> incoming, bool newerWins)
+        {
+            MergeResult r = new MergeResult();
+            DateTime now = DateTime.UtcNow;
+            foreach (LoginEntry b in incoming)
+            {
+                if (b == null || CheckLogin(b.Origin, b.Username, b.Password) != null)
+                {
+                    r.Skipped++;
+                    continue;
+                }
+                LoginEntry e = Find(b.Origin, b.Username);
+                if (e == null)
+                {
+                    if (Entries.Count >= MaxEntries)
+                    {
+                        r.Full++;
+                        continue;
+                    }
+                    LoginEntry n = new LoginEntry();
+                    n.Id = Program.Hex(KeyFile.Random(16));
+                    n.Origin = b.Origin;
+                    n.Username = b.Username;
+                    n.Password = b.Password;
+                    n.Created = Format(Stamp(b.Created, now, now));
+                    n.Updated = Format(Stamp(b.Updated, now, now));
+                    Entries.Add(n);
+                    r.Added++;
+                }
+                else if (string.Equals(e.Password, b.Password, StringComparison.Ordinal))
+                {
+                    r.Same++;
+                }
+                else if (newerWins && Stamp(b.Updated, DateTime.MinValue, now) > DriveStamp(e.Updated, now))
+                {
+                    e.Password = b.Password;
+                    e.Updated = Format(Stamp(b.Updated, now, now));
+                    r.Updated++;
+                    r.UpdatedLogins.Add(VaultSetup.SiteName(e.Origin) + " (" + e.Username + ")");
+                }
+                else
+                {
+                    r.Same++;
+                }
+            }
+            return r;
+        }
+
+        private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
+
+        // An incoming ISO 8601 UTC time as written by Now(): fallback when missing, bad or later than
+        // now (plus a little clock skew), so a backup from a PC whose clock ran ahead never wins.
+        private static DateTime Stamp(string iso, DateTime fallback, DateTime now)
+        {
+            DateTime d;
+            if (!TryParseStamp(iso, out d) || d > now + ClockSkew)
+            {
+                return fallback;
+            }
+            return d > now ? now : d;
+        }
+
+        // The drive's own time: oldest when bad; one in the future counts as now (the drive keeps it).
+        private static DateTime DriveStamp(string iso, DateTime now)
+        {
+            DateTime d;
+            if (!TryParseStamp(iso, out d))
+            {
+                return DateTime.MinValue;
+            }
+            return d > now ? now : d;
+        }
+
+        private static bool TryParseStamp(string iso, out DateTime d)
+        {
+            d = DateTime.MinValue;
+            return iso != null && DateTime.TryParseExact(iso, "yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out d);
+        }
+
+        private static string Format(DateTime utc)
+        {
+            return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // Encrypts the entries under V (fresh IV), MACs the whole file and writes it.
         internal void Save()
         {
@@ -915,7 +1047,16 @@ namespace PlugPass
                 _vaultId = Program.Hex(KeyFile.Random(16));
             }
             _generation = Math.Max(_generation, VaultSeen.Load(_vaultId)) + 1;
-            byte[] plain = Bytes.Utf8(Json.Write(ToJson(Entries, _generation, _vaultId), MaxFileBytes));
+            string json;
+            try
+            {
+                json = Json.Write(ToJson(Entries, _generation, _vaultId), MaxFileBytes);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new ArgumentException("The saved logins are too large for the vault."); // over MaxJsonLength
+            }
+            byte[] plain = Bytes.Utf8(json);
             try
             {
                 if (plain.Length > MaxFileBytes - MinFileBytes)
