@@ -2,6 +2,7 @@
 // tabs: where the origin comes from, who may use an account list, and what each page gets.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   createLoginBroker,
   isValidAccountsReply,
@@ -9,6 +10,7 @@ import {
   siteName,
   TOKEN_MS,
   TWO_STEP_MS,
+  ATTEMPT_MS,
 } from "../extension/src/logins-bg.js";
 
 const EXT = "amppkfbnjicgeeakigkmafdllhknaigl";
@@ -21,11 +23,13 @@ const LOGINS = {
   "https://solo.example": [{ id: "s1", username: "sam", password: "sam-pw" }],
 };
 
-function setup({ top = SITE } = {}) {
+function setup({ top = SITE, check = { password: false } } = {}) {
   let clock = 1000;
   let n = 0;
   const asked = [];
   const sent = [];
+  const checks = [];
+  const timers = [];
   const broker = createLoginBroker({
     extensionId: EXT,
     askHost: async (req) => {
@@ -42,11 +46,16 @@ function setup({ top = SITE } = {}) {
     sendToFrame: (tabId, { frameId, documentId }, message) =>
       sent.push(documentId ? { tabId, frameId, documentId, message } : { tabId, frameId, message }),
     askTopOrigin: async () => top,
+    checkFrame: async (tabId, frameId) => {
+      checks.push({ tabId, frameId });
+      return typeof check === "function" ? check() : check;
+    },
+    setTimer: (fn, ms) => timers.push({ fn, ms }),
     now: () => clock,
     newToken: () => `token-${++n}`,
   });
   const tick = (ms) => (clock += ms);
-  return { broker, asked, sent, tick };
+  return { broker, asked, sent, tick, checks, timers };
 }
 
 const page = (origin = SITE, { tab = 7, frame = 0 } = {}) => ({
@@ -254,4 +263,166 @@ test("the fill goes to the exact document that asked (a navigated frame gets not
   assert.equal(sent[0].frameId, 5);
   const bad = await broker.handleContent(open(), { ...page(), documentId: 42 });
   assert.equal(bad.action, "error");
+});
+
+// ---- Save after login ----
+
+const attempt = (username, password) => ({ type: "logins.attempt", username, password });
+const doc = (origin = SITE, opts = {}, documentId = "doc-1") => ({
+  ...page(origin, opts),
+  documentId,
+});
+const saves = (asked) => asked.filter((r) => r.type === "logins.save");
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("save: an attempt is offered after the page shows it worked, with the sender's origin", async () => {
+  const { broker, asked, checks } = setup();
+  await broker.handleContent(
+    { ...attempt("alice", "new-pw"), origin: "https://evil.example" },
+    doc(),
+  );
+  assert.deepEqual(saves(asked), []); // nothing until the sign-in seems to have worked
+  await broker.pageLoaded(7);
+  assert.deepEqual(checks, [{ tabId: 7, frameId: 0 }]);
+  assert.deepEqual(saves(asked), [
+    { type: "logins.save", origin: SITE, username: "alice", password: "new-pw", inside: null },
+  ]);
+  await broker.pageLoaded(7);
+  assert.equal(saves(asked).length, 1); // offered once
+});
+
+test("save: a password field still on screen, or no answer, means no offer; it expires", async () => {
+  let answer = { password: true };
+  const { broker, asked, tick } = setup({ check: () => answer });
+  await broker.handleContent(attempt("bob", "typo"), doc());
+  await broker.pageLoaded(7);
+  answer = null;
+  await broker.pageLoaded(7);
+  assert.deepEqual(saves(asked), []);
+  answer = { password: false };
+  tick(ATTEMPT_MS + 1);
+  await broker.pageLoaded(7);
+  assert.deepEqual(saves(asked), []);
+  assert.deepEqual(broker.pendingTabs(), []);
+});
+
+test("save: 'gone' counts only from the attempt's own tab, frame, document and origin", async () => {
+  const { broker, asked } = setup();
+  await broker.handleContent(attempt("carol", "pw"), doc(SITE, { frame: 3 }));
+  await broker.handleContent({ type: "logins.gone" }, doc(SITE, { tab: 8, frame: 3 }));
+  await broker.handleContent({ type: "logins.gone" }, doc(SITE, { frame: 0 }));
+  await broker.handleContent({ type: "logins.gone" }, doc(SITE, { frame: 3 }, "doc-2"));
+  await broker.handleContent({ type: "logins.gone" }, doc("https://solo.example", { frame: 3 }));
+  await settle();
+  assert.deepEqual(saves(asked), []);
+  await broker.handleContent({ type: "logins.gone" }, doc(SITE, { frame: 3 }));
+  await settle();
+  assert.equal(saves(asked).length, 1);
+  assert.equal(saves(asked)[0].inside, null); // the test's top frame is the same site
+});
+
+test("save: a login in another site's frame says so; another tab's page load offers nothing", async () => {
+  const { broker, asked, checks } = setup({ top: "https://news.example" });
+  await broker.handleContent(attempt("dave", "pw"), doc(SITE, { frame: 2 }));
+  await broker.pageLoaded(9);
+  assert.deepEqual(checks, []);
+  await broker.pageLoaded(7);
+  assert.deepEqual(checks, [{ tabId: 7, frameId: 2 }]);
+  assert.equal(saves(asked)[0].inside, "news.example");
+});
+
+test("save: a new attempt replaces the last; a closed tab and the 30-second timer drop it", async () => {
+  const { broker, asked, timers } = setup();
+  await broker.handleContent(attempt("erin", "first"), doc());
+  await broker.handleContent(attempt("erin", "second"), doc());
+  await broker.pageLoaded(7);
+  assert.deepEqual(
+    saves(asked).map((r) => r.password),
+    ["second"],
+  );
+  await broker.handleContent(attempt("erin", "third"), doc());
+  broker.forgetTab(7);
+  await broker.pageLoaded(7);
+  assert.equal(saves(asked).length, 1);
+  await broker.handleContent(attempt("erin", "fourth"), doc());
+  assert.deepEqual(broker.pendingTabs(), [7]);
+  const last = timers[timers.length - 1];
+  assert.ok(last.ms > ATTEMPT_MS);
+  last.fn();
+  assert.deepEqual(broker.pendingTabs(), []);
+});
+
+test("save: http pages, bad fields and messages not from our content script are refused", async () => {
+  const { broker, asked } = setup();
+  const cases = [
+    [attempt("x", "pw"), doc("http://example.com")],
+    [attempt("x", ""), doc()],
+    [attempt("x", "p".repeat(1025)), doc()],
+    [attempt(42, "pw"), doc()],
+    [attempt(null, null), doc()],
+    [attempt("x", "pw"), { ...doc(), id: "other-extension" }],
+    [attempt("x", "pw"), { ...doc(), origin: `chrome-extension://${EXT}` }],
+  ];
+  for (const [msg, sender] of cases) {
+    await broker.handleContent(msg, sender);
+  }
+  assert.deepEqual(broker.pendingTabs(), []);
+  await broker.pageLoaded(7);
+  assert.deepEqual(saves(asked), []);
+});
+
+test("save: two-step login: the username page's username goes with the password page's password", async () => {
+  const { broker, asked, tick } = setup();
+  await broker.handleContent(attempt("tina@example.com", null), doc(SITE, {}, "step-1"));
+  tick(60 * 1000);
+  await broker.handleContent(attempt(null, "tina-pass"), doc(SITE, {}, "step-2"));
+  await broker.pageLoaded(7);
+  assert.equal(saves(asked)[0].username, "tina@example.com");
+  // Another origin, or after 5 minutes: no username is borrowed.
+  await broker.handleContent(attempt("tom@example.com", null), doc());
+  await broker.handleContent(attempt(null, "x"), doc("https://solo.example"));
+  await broker.pageLoaded(7);
+  assert.equal(saves(asked)[1].username, null);
+  await broker.handleContent(attempt("tom@example.com", null), doc());
+  tick(TWO_STEP_MS + 1);
+  await broker.handleContent(attempt(null, "y"), doc());
+  await broker.pageLoaded(7);
+  assert.equal(saves(asked)[2].username, null);
+});
+
+test("save: at most one save request open at a time", async () => {
+  let release;
+  const asked = [];
+  const broker = createLoginBroker({
+    extensionId: EXT,
+    askHost: (req) => {
+      asked.push(req);
+      return new Promise((r) => (release = r));
+    },
+    sendToFrame: () => {},
+    askTopOrigin: async () => SITE,
+    checkFrame: async () => ({ password: false }),
+    setTimer: () => {},
+  });
+  await broker.handleContent(attempt("a", "1"), doc(SITE, { tab: 1 }));
+  await broker.handleContent(attempt("b", "2"), doc(SITE, { tab: 2 }));
+  const first = broker.pageLoaded(1);
+  await settle();
+  await broker.pageLoaded(2);
+  assert.equal(asked.length, 1);
+  release({ status: "ok" });
+  await first;
+  await broker.handleContent(attempt("c", "3"), doc(SITE, { tab: 3 }));
+  const third = broker.pageLoaded(3);
+  await settle();
+  assert.equal(asked.length, 2);
+  release({ status: "ok" });
+  await third;
+});
+
+test("save: the service worker never puts logins in chrome.storage", () => {
+  for (const file of ["logins-bg.js", "background.js"]) {
+    const src = readFileSync(new URL(`../extension/src/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /chrome\.storage|localStorage|indexedDB/, file);
+  }
 });

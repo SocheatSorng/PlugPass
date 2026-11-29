@@ -73,9 +73,22 @@ const broker = createLoginBroker({
       .sendMessage(tabId, { type: "logins.whoami" }, { frameId: 0 })
       .then((r) => (typeof r === "string" ? r : null))
       .catch(() => null),
+  // Save after login: after the tab loaded a page, is a password field still on screen in the frame
+  // that signed in? (Any document in that frame: the sign-in usually moved it to a new page.)
+  checkFrame: (tabId, frameId) =>
+    chrome.tabs
+      .sendMessage(tabId, { type: "logins.check" }, { frameId })
+      .then((r) => (r && typeof r.password === "boolean" ? { password: r.password } : null))
+      .catch(() => null),
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => broker.forgetTab(tabId));
+// No "tabs" permission needed: status is given to every extension, the address isn't.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "complete") {
+    broker.pageLoaded(tabId).catch(() => {});
+  }
+});
 
 function handleWebAuthn(msg, sender, sendResponse) {
   // Only our own content scripts, in a tab's top frame, with a browser-supplied origin.

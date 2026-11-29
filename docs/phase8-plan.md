@@ -45,6 +45,14 @@ with the frame's `sender.origin` (never anything the page says). It is dropped a
   and origin, as the fill does); the password page's attempt picks it up.
 - **Declined logins** (origin + username) are remembered in memory until the browser closes or the
   helper locks (unplug, Win+L), so a site doesn't ask again on every sign-in (decision 3).
+  *Built:* the helper keeps this list, not the service worker: only the helper sees the lock, and an
+  MV3 service worker can be stopped and restarted (losing its memory) at any time. The helper answers
+  a declined login with `declined` and shows nothing.
+- **Did it work, after a new page:** the service worker hears `chrome.tabs.onUpdated` (status
+  `complete`, no extra permission) and asks the attempt's frame (`logins.check`) whether a password
+  field is on screen after the page settles (1 s and 2.5 s). Single-page sites send `logins.gone`
+  once the password field has been removed or hidden for 2 seconds (a form hidden only while the
+  request runs comes back, and isn't "gone").
 - At most one save request is open at a time.
 
 **The helper** gets a new request `{ type: "logins.save", origin, username, password, seq }`:
