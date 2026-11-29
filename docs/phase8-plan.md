@@ -1,6 +1,6 @@
 # Phase 8 plan: save after login
 
-Status: done 2026-11-29 (tasks 1-4 and checkpoint A); waiting for the owner's OK to merge.
+Status: done and merged into main 2026-11-29 (tasks 1-4 and checkpoint A).
 Spec: [spec.md](spec.md) section 3 ("Flow", "Save offer"), phase 8. Builds on phase 6 (fill, account
 list, the long-running helper) and phase 7 (the vault on the drive, the Saved logins window), which
 stay as they are.
