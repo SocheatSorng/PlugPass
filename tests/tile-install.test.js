@@ -2,10 +2,11 @@
 // and a JSON file for HKLM, so the real sign-in screen is never touched.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const exe = fileURLToPath(new URL("../bin/test/PlugPass.exe", import.meta.url));
 const realExe = fileURLToPath(new URL("../bin/PlugPass.exe", import.meta.url));
@@ -45,6 +46,43 @@ test("install-tile: DLL in (fake) Program Files, registered as a credential prov
 test("install-tile again (update) works", () => {
   assert.equal(run(["install-tile"]).code, 0);
   assert.ok(existsSync(dll));
+});
+
+test("tile-status: current after install-tile, older once another build installed it", () => {
+  assert.equal(run(["tile-status"]).out.trim(), "current");
+  // A different build's admin-owned copy, as after upgrading the per-user install.
+  copyFileSync(realExe, join(home, "ProgramFiles", "PlugPass", "PlugPass.exe"));
+  assert.equal(run(["tile-status"]).out.trim(), "older");
+  assert.equal(run(["install-tile"]).code, 0);
+  assert.equal(run(["tile-status"]).out.trim(), "current");
+});
+
+test("install-tile updates while the sign-in screen has the DLL loaded", async () => {
+  // LogonUI keeps the tile loaded: a process holding it with LoadLibrary stands in for it.
+  const holder = spawn(
+    "powershell",
+    [
+      "-NoProfile",
+      "-Command",
+      `Add-Type -Name K -Namespace W -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);';` +
+        ` if ([W.K]::LoadLibrary($env:TILE_DLL) -eq [IntPtr]::Zero) { exit 3 }; 'loaded'; [Console]::In.ReadToEnd() | Out-Null`,
+    ],
+    { env: { ...process.env, TILE_DLL: dll } },
+  );
+  let loaded = false;
+  holder.stdout.on("data", (d) => (loaded ||= d.toString().includes("loaded")));
+  for (let i = 0; i < 60 && !loaded; i++) await sleep(250);
+  try {
+    assert.ok(loaded, "the DLL was loaded");
+    const r = run(["install-tile"]);
+    assert.equal(r.code, 0, r.err);
+    assert.ok(existsSync(dll), "the new DLL is in place");
+    const dir = join(home, "ProgramFiles", "PlugPass");
+    assert.equal(readdirSync(dir).filter((f) => f.startsWith("PlugPassCredProv.old-")).length, 1);
+  } finally {
+    holder.stdin.end();
+    await new Promise((resolve) => holder.on("exit", resolve));
+  }
 });
 
 test("uninstall-tile: unregistered and files removed", () => {

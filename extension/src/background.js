@@ -10,10 +10,12 @@ import {
   isValidHostReply,
   isValidPageRequest,
   fallbackReply,
+  withVersion,
 } from "./protocol.js";
 import { createLoginBroker } from "./logins-bg.js";
 
 const HOST_TIMEOUT_MS = 4 * 60 * 1000;
+const VERSION = chrome.runtime.getManifest().version;
 let port = null;
 let seq = 0;
 const pending = new Map(); // seq -> resolve
@@ -57,7 +59,7 @@ function askHost(request) {
       clearTimeout(timer);
       resolve(reply);
     });
-    port.postMessage({ ...request, seq: mine });
+    port.postMessage(withVersion({ ...request, seq: mine }, VERSION));
   });
 }
 
@@ -106,7 +108,10 @@ function handleWebAuthn(msg, sender, sendResponse) {
     return false;
   }
   chrome.runtime
-    .sendNativeMessage(HOST_NAME, { type: msg.type, origin: sender.origin, options: msg.options })
+    .sendNativeMessage(
+      HOST_NAME,
+      withVersion({ type: msg.type, origin: sender.origin, options: msg.options }, VERSION),
+    )
     .then((reply) =>
       sendResponse(isValidHostReply(reply) ? reply : fallbackReply("Unexpected reply.")),
     )

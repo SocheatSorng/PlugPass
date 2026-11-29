@@ -37,6 +37,12 @@ export function isValidPageRequest(msg) {
   return JSON.stringify(msg.options).length < MAX_MESSAGE_BYTES - 1024;
 }
 
+// Every request to the helper carries the extension's version, so after an upgrade a helper that
+// is newer than the still-loaded extension can say "reload the extension" (host/src/NativeHost.cs).
+export function withVersion(request, version) {
+  return { ...request, extVersion: version };
+}
+
 // "Let the browser handle it": the page hook then calls the browser's own WebAuthn.
 export function fallbackReply(message) {
   return { status: "error", name: "NotAllowedError", message, fallback: true };

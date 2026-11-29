@@ -180,6 +180,29 @@ namespace PlugPass
             return false;
         }
 
+        // The installed copy, at each start: removes the copies an update moved aside while the browser
+        // was running them. One still running stays (Windows refuses) and goes at a later start.
+        internal static void DeleteOldCopies()
+        {
+            try
+            {
+                if (!RunningInstalledCopy || IsLink(InstallDir))
+                {
+                    return;
+                }
+                foreach (string old in Directory.GetFiles(InstallDir, "PlugPass.old-*.exe"))
+                {
+                    TryDelete(old);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
         private static string FindExtension(string exeDir)
         {
             string here = Path.Combine(exeDir, "extension");
@@ -446,6 +469,13 @@ namespace PlugPass
             {
                 return null;
             }
+        }
+
+        // The installed tile came with another PlugPass build (its admin-owned copy differs from this
+        // one): after an upgrade the setup window offers to update it. It keeps working meanwhile.
+        internal static bool IsOlder
+        {
+            get { return IsInstalled && MatchingAdminExe() == null; }
         }
 
         // Copies the tile next to the running exe into Program Files and registers it.

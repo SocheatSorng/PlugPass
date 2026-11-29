@@ -57,6 +57,7 @@ namespace PlugPass
         [STAThread]
         private static int Main(string[] args)
         {
+            Installer.DeleteOldCopies();
             if (args.Length == 0 || (args.Length == 1 && args[0] == "setup"))
             {
                 return SetupForm.Run();
@@ -132,6 +133,12 @@ namespace PlugPass
                     return Fail(6, "No matching Windows sign-in for this drive.");
                 }
                 Console.WriteLine("user " + user + " password-length " + password.Length);
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "tile-status")
+            {
+                // What the setup window sees: off | current | older.
+                Console.WriteLine(!TileInstaller.IsInstalled ? "off" : TileInstaller.IsOlder ? "older" : "current");
                 return 0;
             }
             if (args.Length == 2 && args[0] == "unlock-check")

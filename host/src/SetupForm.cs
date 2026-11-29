@@ -66,6 +66,33 @@ namespace PlugPass
                 layout.SetColumnSpan(installRow, 2);
             }
 
+            if (Installer.RunningInstalledCopy && TileInstaller.IsOlder)
+            {
+                // After an upgrade: the per-user install never touches the sign-in tile (Program Files).
+                FlowLayoutPanel tileRow = new FlowLayoutPanel();
+                tileRow.AutoSize = true;
+                tileRow.WrapContents = false;
+                tileRow.Margin = new Padding(0, 0, 0, 16);
+                Label tileText = NewLabel("The Windows sign-in tile is from an older PlugPass. Update it?");
+                tileText.Anchor = AnchorStyles.Left;
+                Button updateTile = new Button();
+                updateTile.Text = "Update";
+                updateTile.AutoSize = true;
+                updateTile.MinimumSize = new Size(88, 28);
+                updateTile.Anchor = AnchorStyles.Left;
+                updateTile.Click += delegate
+                {
+                    if (UpdateTile())
+                    {
+                        tileRow.Visible = false;
+                    }
+                };
+                tileRow.Controls.Add(tileText);
+                tileRow.Controls.Add(updateTile);
+                layout.Controls.Add(tileRow);
+                layout.SetColumnSpan(tileRow, 2);
+            }
+
             layout.Controls.Add(NewLabel("USB drive:"));
             FlowLayoutPanel driveRow = new FlowLayoutPanel();
             driveRow.AutoSize = true;
@@ -270,6 +297,33 @@ namespace PlugPass
             {
                 // The UAC prompt was declined: nothing to do.
             }
+        }
+
+        // "install-tile" with admin rights (one UAC prompt), from this installed copy: the admin-owned
+        // copy is the older build. True once the tile matches this version.
+        private bool UpdateTile()
+        {
+            System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(Installer.CurrentExe, "install-tile");
+            psi.UseShellExecute = true;
+            psi.Verb = "runas";
+            psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+            try
+            {
+                using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi))
+                {
+                    p.WaitForExit();
+                }
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return false; // the UAC prompt was declined
+            }
+            if (TileInstaller.IsOlder)
+            {
+                ShowMessage("Couldn't update the Windows sign-in tile. It keeps working as it is.", true);
+                return false;
+            }
+            return true;
         }
 
         private void ChangePin()

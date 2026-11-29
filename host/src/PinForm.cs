@@ -70,6 +70,15 @@ namespace PlugPass
                 layout.Controls.Add(_warn);
             }
 
+            // After an upgrade: the browser still runs the old extension (a plain warning, not an error).
+            if (!forWindow && NativeHost.ReloadNotice != null)
+            {
+                Label reload = NewLabel(NativeHost.ReloadNotice, 0);
+                reload.Margin = new Padding(0, 8, 0, 0);
+                reload.ForeColor = Color.FromArgb(157, 93, 0);
+                layout.Controls.Add(reload);
+            }
+
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.AutoSize = true;
             buttons.FlowDirection = FlowDirection.RightToLeft;
@@ -352,6 +361,10 @@ namespace PlugPass
         {
             Console.Error.WriteLine("pin:" + (q.IsCreate ? "create" : "get") + ":" + q.RpId + ":" + q.TriesLeft
                 + (q.Error == null ? "" : ":" + q.Error));
+            if (q.RpId != null && NativeHost.ReloadNotice != null)
+            {
+                Console.Error.WriteLine("notice:" + NativeHost.ReloadNotice);
+            }
             // PLUGPASS_TEST_PIN_DELAY_MS: the "person" takes this long to type (things can happen meanwhile).
             string delay = Environment.GetEnvironmentVariable("PLUGPASS_TEST_PIN_DELAY_MS");
             if (!string.IsNullOrEmpty(delay))

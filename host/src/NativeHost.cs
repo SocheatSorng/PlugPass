@@ -12,6 +12,19 @@ namespace PlugPass
     {
         internal const int MaxRequestBytes = 64 * 1024;
 
+        // After an upgrade the browser keeps running the old unpacked extension until it is reloaded.
+        // The extension sends its version with every request (extVersion; versions before 1.0.0 send
+        // none); when it isn't this helper's, the PIN window shows this line.
+        internal const string ReloadLine = "Reload the PlugPass extension in your browser's extensions page.";
+
+        // Set from the latest request on this port; null when the versions match.
+        internal static string ReloadNotice;
+
+        internal static void NoteExtensionVersion(Dictionary<string, object> req)
+        {
+            ReloadNotice = Json.Str(req, "extVersion") == Program.Version ? null : ReloadLine;
+        }
+
         internal static int Run(IPinPrompt prompt, string[] args)
         {
             Stream input = Console.OpenStandardInput();
@@ -70,6 +83,7 @@ namespace PlugPass
             }
             try
             {
+                NoteExtensionVersion(req);
                 Func<string> findDrive = delegate { return Drives.FindKeyRoot(args); };
                 string type = Json.Str(req, "type");
                 if (type != null && type.StartsWith(LoginSession.Prefix, StringComparison.Ordinal))
