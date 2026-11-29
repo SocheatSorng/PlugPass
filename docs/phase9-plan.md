@@ -1,6 +1,6 @@
 # Phase 9 plan: backup, restore and import
 
-Status: draft 2026-11-29, decisions open (below).
+Status: planned, decisions made 2026-11-29 (below); next: task 1.
 Spec: [spec.md](spec.md) section 3 ("Import", "Backup"), phase 9. Intent:
 [intent/password-manager.md](intent/password-manager.md) ("Backup"). Builds on phase 7 (the vault on the drive,
 the Saved logins window) and phase 8 (save after login), which stay as they are.
@@ -185,3 +185,11 @@ first, so no real passwords need exporting if you prefer). I check results read-
 4. **Import, same site and username already saved:** *Recommended:* keep the drive's, count it as
    skipped (the browser's copy may be older, and the CSV has no dates). *Or:* replace the drive's
    password with the CSV's.
+
+**Decided 2026-11-29** (all as recommended):
+1. A new recovery code for each backup file; nothing new is stored on the drive (vault stays version 1).
+2. Restore is offered when setting up saved logins on a drive (`CreateVaultForm`), so a new drive
+   starts from the backup with a new vault passphrase. Adds to task 2 (the code) and task 4 (the
+   window).
+3. No Copy button for the recovery code.
+4. CSV import keeps the drive's login when the same site and username are already saved.
