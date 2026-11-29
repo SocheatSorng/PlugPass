@@ -1,0 +1,89 @@
+name: Release
+
+# Pushing a tag like v1.0.0 builds PlugPass on GitHub's Windows runner, runs every check, and
+# publishes PlugPass-<version>.zip and its SHA-256 as a GitHub Release. The tag must match the
+# version in package.json (tests/release.test.js keeps package.json, the manifest and the exe in step).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+jobs:
+  release:
+    name: Build and publish the release
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release and upload its files; nothing else
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # tests/upgrade.test.js builds the old releases from history
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Tag matches package.json
+        shell: powershell
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:TAG -ne "v$version") { throw "Tag $env:TAG doesn't match package.json version $version." }
+
+      - name: Install lint tools
+        shell: powershell
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        shell: powershell
+        run: .\lint.ps1
+
+      - name: Build
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Test
+        shell: powershell
+        run: .\test.ps1
+
+      - name: SHA-256 and release notes
+        shell: powershell
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG.Substring(1)
+          $zip = "dist\PlugPass-$version.zip"
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$zip.sha256", "$hash  PlugPass-$version.zip`n")
+          # This version's section of CHANGELOG.md, up to the next "## ".
+          $lines = Get-Content CHANGELOG.md -Encoding UTF8
+          $start = [Array]::FindIndex($lines, [Predicate[string]] { param($l) $l -like "## $version*" })
+          if ($start -lt 0) { throw "CHANGELOG.md has no section for $version." }
+          $end = [Array]::FindIndex($lines, $start + 1, [Predicate[string]] { param($l) $l -like '## *' })
+          if ($end -lt 0) { $end = $lines.Length }
+          $notes = ($lines[($start + 1)..($end - 1)] -join "`n").Trim()
+          $notes += "`n`nSHA-256 of PlugPass-$version.zip: ``$hash``. Install steps: docs/user-guide.md."
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.md", $notes)
+
+      - name: Publish the GitHub Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG.Substring(1)
+          gh release create $env:TAG "dist\PlugPass-$version.zip" "dist\PlugPass-$version.zip.sha256" `
+            --repo $env:GITHUB_REPOSITORY --title "PlugPass $version" --notes-file "$env:RUNNER_TEMP\notes.md" --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'Creating the release failed.' }

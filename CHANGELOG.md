@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to PlugPass. Versions follow [Semantic Versioning](https://semver.org/).
+
+## 1.0.0 - 2026-11-29
+
+Saved logins for any website, on the same USB drive.
+
+- **Saved logins:** a vault on the drive (`plugpass.ppvault`), opened with your PlugPass PIN on this PC
+  or with its passphrase on any PC. The PlugPass icon in a website's login form fills a saved login with
+  one click; the PIN is asked once and forgotten when the drive is unplugged or the PC is locked.
+- **Save after login:** after you sign in on a website, PlugPass offers to save or update the login in
+  its own window.
+- **Backup, restore and import:** "Back up..." writes a `PlugPass-backup-<date>.ppbackup` file locked
+  with a recovery code; "Restore a backup..." merges it onto this or a new drive; Chrome, Edge, Brave and
+  Firefox password exports (CSV) can be imported.
+- **Upgrading from 0.3.0:** installing over the installed copy works while the browser has PlugPass
+  open. Drives, Google security keys, the Windows sign-in and the formats on the drive are unchanged.
+  The PIN window reminds you to reload the extension once after upgrading, and the setup window offers
+  to update the Windows sign-in tile when it is from an older version.
+- Removed the phase 1 and phase 6 test code (the "move the phase 6 test logins" offer).
+
+## 0.3.0 - 2026-11-24
+
+- **Google:** a USB flash drive is a security key for Google sign-in, behind a PIN typed in PlugPass's
+  own window. Passkeys are stored on the drive. Eight wrong PINs in a row erase the key.
+- **Windows sign-in:** with the drive plugged in, the PlugPass tile signs you in to your local account.
+  Your password always keeps working.
+- Per-user installer (no administrator rights, except for the Windows sign-in tile) and uninstaller in
+  Settings > Apps.
