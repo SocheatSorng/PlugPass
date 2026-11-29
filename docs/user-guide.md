@@ -65,7 +65,9 @@ changes nothing on the drive.
 
 Start menu → **PlugPass**. Pick your USB flash drive, choose a PIN and click **Set up drive**.
 
-- The PIN has at least 6 characters; letters make it much stronger.
+- The PIN has at least 6 characters, or at least 8 if it is only digits; letters make it much
+  stronger. (A drive set up with an older PlugPass keeps its PIN; the rule applies when you choose
+  a new one.)
 - Only a `PlugPass` folder is added to the drive; your other files stay as they are.
 - 8 wrong PINs in a row erase the key on the drive. PlugPass can't recover a forgotten PIN. Your
   passwords keep working; set the drive up again and add it to Google again. Saved logins on the

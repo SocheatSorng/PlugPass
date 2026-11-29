@@ -274,6 +274,19 @@ for (const old of OLD) {
   }
 }
 
+test("a 6-digit PIN set with 0.3.0 keeps working; a new short all-digit PIN is refused", () => {
+  const w = made.get("0.3.0");
+  const drive = join(out, "0.3.0", "digit-drive");
+  mkdirSync(drive, { recursive: true });
+  assert.equal(cli(w.oldExe, w.home, ["create-key", drive], ["123456", "123456"]).code, 0);
+  assert.match(cli(exe, w.home, ["unlock-check", drive], ["123456"]).out, /^ok /);
+  const weak = cli(exe, w.home, ["change-pin", drive], ["123456", "654321", "654321"]);
+  assert.equal(weak.code, 7, weak.err);
+  assert.match(cli(exe, w.home, ["unlock-check", drive], ["123456"]).out, /^ok /, "unchanged");
+  assert.equal(cli(exe, w.home, ["change-pin", drive], ["123456", PIN, PIN]).code, 0);
+  assert.match(cli(exe, w.home, ["unlock-check", drive], [PIN]).out, /^ok /);
+});
+
 test("installing over 0.3.0 while the browser runs its helper: new exe in, old one cleaned later", async () => {
   const w = made.get("0.3.0");
   const home = join(out, "install-home");

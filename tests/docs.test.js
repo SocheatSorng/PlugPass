@@ -74,6 +74,7 @@ test("the limits the guide quotes are the ones in the code", () => {
   };
   const claims = [
     [`at least ${constant("KeyFile.cs", "MinPinLength")} characters`, "PIN length"],
+    [`at least ${constant("KeyFile.cs", "MinDigitPinLength")} if it is only digits`, "digit PIN"],
     [`${constant("KeyFile.cs", "MaxWrongPins")} wrong PINs`, "wrong PINs"],
     [`at least ${constant("Passphrase.cs", "MinLength")} characters`, "passphrase length"],
     [`${constant("CreateVaultForm.cs", "Seconds")} seconds`, "clipboard"],

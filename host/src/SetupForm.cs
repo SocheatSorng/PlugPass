@@ -131,7 +131,8 @@ namespace PlugPass
             _again = NewPinBox();
             layout.Controls.Add(_again);
 
-            Label hint = NewLabel("At least " + KeyFile.MinPinLength + " characters; letters make it much stronger. "
+            Label hint = NewLabel("At least " + KeyFile.MinPinLength + " characters (" + KeyFile.MinDigitPinLength
+                + " if only digits); letters make it much stronger. "
                 + "PlugPass can't recover a forgotten PIN, and " + KeyFile.MaxWrongPins + " wrong PINs in a row erase the key. "
                 + "Your password always keeps working. The drive works for Google only on this PC.");
             hint.ForeColor = SystemColors.GrayText;

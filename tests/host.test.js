@@ -461,7 +461,15 @@ test("create-key refuses weak PINs, mismatches and overwriting", () => {
   mkdirSync(root, { recursive: true });
   assert.equal(cli(["create-key", root], ["12345", "12345"]).code, 7, "too short");
   assert.equal(cli(["create-key", root], ["123456", "123457"]).code, 7, "mismatch");
-  assert.equal(cli(["create-key", root], ["123456", "123456"]).code, 0, "6 digits is enough");
+  // Only digits: 8 at least (phase 10 security review: someone with the drive and the Windows
+  // account can try PINs offline, so a short number falls fast). With letters, 6 is the minimum.
+  const sixDigits = cli(["create-key", root], ["123456", "123456"]);
+  assert.equal(sixDigits.code, 7, "6 digits is too weak");
+  assert.match(sixDigits.err, /only digits needs at least 8/);
+  assert.equal(cli(["create-key", root], ["1234567", "1234567"]).code, 7, "7 digits too");
+  assert.equal(cli(["create-key", root], ["12345678", "12345678"]).code, 0, "8 digits is enough");
+  rmSync(join(root, "PlugPass"), { recursive: true, force: true });
+  assert.equal(cli(["create-key", root], ["abc123", "abc123"]).code, 0, "6 with letters is enough");
   assert.equal(cli(["create-key", root], ["abcdefg", "abcdefg"]).code, 7, "already has a key");
   assert.equal(cli(["create-key", join(out, "no-such-dir")], [PIN, PIN]).code, 7);
 });

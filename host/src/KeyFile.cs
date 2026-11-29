@@ -53,6 +53,7 @@ namespace PlugPass
         internal const byte FormatVersion = 1;
         internal const int MaxWrongPins = 8;
         internal const int MinPinLength = 6;
+        internal const int MinDigitPinLength = 8;
         internal const int MaxPinLength = 64;
         internal const int Iterations = 600000;
         private const int MaxIterations = 5000000; // a planted file can't make each request take hours
@@ -113,12 +114,21 @@ namespace PlugPass
             {
                 return "The PIN can have at most " + MaxPinLength + " characters.";
             }
+            bool onlyDigits = true;
             foreach (char c in pin)
             {
                 if (char.IsControl(c))
                 {
                     return "The PIN can't contain control characters.";
                 }
+                onlyDigits = onlyDigits && c >= '0' && c <= '9';
+            }
+            // Someone with the drive and the Windows account can try PINs without the 8-try limit
+            // (phase 10 security review), so a PIN of only digits must be longer. Checked only when a
+            // PIN is set or changed: an older key's 6-digit PIN keeps working.
+            if (onlyDigits && pin.Length < MinDigitPinLength)
+            {
+                return "A PIN of only digits needs at least " + MinDigitPinLength + " digits. Or add letters.";
             }
             return null;
         }
