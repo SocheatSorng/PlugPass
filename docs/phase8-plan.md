@@ -1,6 +1,6 @@
 # Phase 8 plan: save after login
 
-Status: draft, waiting for the owner's decisions (below) before any code.
+Status: planned, decisions made 2026-11-29 (below); next: task 1.
 Spec: [spec.md](spec.md) section 3 ("Flow", "Save offer"), phase 8. Builds on phase 6 (fill, account
 list, the long-running helper) and phase 7 (the vault on the drive, the Saved logins window), which
 stay as they are.
@@ -139,3 +139,10 @@ you want to see an offer on a real site. I check results read-only, and the resu
    save window has a username box for you to fill in. *Or:* no offer.
 5. **Sign-up and change-password forms** (two or more password fields): *Recommended:* no offer in
    phase 8, left for later. *Or:* offer to save the new password from them too.
+
+**Decided 2026-11-29** (all as recommended):
+1. Offer only when the sign-in seems to have worked (the login form goes away within 30 seconds).
+2. Locked vault: "Save this login?" first; the PIN or passphrase window only after **Save**.
+3. "Not now": not asked again for that login until the browser closes or PlugPass locks; nothing stored.
+4. No username on the page: the save window has a username box.
+5. Sign-up and change-password forms: no offer in phase 8.
