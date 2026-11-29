@@ -273,6 +273,8 @@ test("Node's crypto reads what the helper wrote", () => {
   assert.equal((buf.length - HEADER - IV - MAC) % 16, 0);
   const doc = nodeRead(buf, v);
   assert.equal(doc.version, 1);
+  assert.match(doc.vaultId, /^[0-9a-f]{32}$/);
+  assert.equal(doc.generation, 2, "created (1), then one login added (2)");
   assert.equal(doc.entries.length, 1);
   assert.equal(doc.entries[0].password, "pw-ä€-1");
   assert.equal(doc.entries[0].origin, "https://github.com");
@@ -483,7 +485,7 @@ test("the passphrase never appears in the file or the output", () => {
   }
 });
 
-test("changing the passphrase rewrites only wrap A (and its salt)", () => {
+test("changing the passphrase (opened with the PIN) makes a new vault key and both wraps", () => {
   const { root, v } = newVault();
   assert.equal(add(root, v, "https://github.com", "alice", "pw-change").code, 0);
   const before = readFileSync(vaultPath(root));
@@ -503,12 +505,15 @@ test("changing the passphrase rewrites only wrap A (and its salt)", () => {
     after.subarray(WRAP_A, WRAP_A + WRAP),
     before.subarray(WRAP_A, WRAP_A + WRAP),
   );
-  assert.deepEqual(
+  assert.notDeepEqual(
     after.subarray(WRAP_B, WRAP_B + WRAP),
     before.subarray(WRAP_B, WRAP_B + WRAP),
     "wrap B",
   );
-  assert.deepEqual(unwrapA(after, NEW), v, "same vault key");
+  const v2 = unwrapA(after, NEW);
+  assert.notDeepEqual(v2, v, "a new vault key");
+  assert.deepEqual(unwrapB(after, nodeMaster(root)), v2, "wrap B holds the new key");
+  assert.equal(nodeRead(after, v2).entries[0].password, "pw-change");
   assert.equal(open(root, `passphrase:${PASS}`).code, 3, "old passphrase");
   assert.equal(entriesOf(open(root, `passphrase:${NEW}`))[0].password, "pw-change");
   assert.equal(entriesOf(open(root, `pin:${PIN}`)).length, 1);
@@ -724,8 +729,146 @@ test("changing the passphrase re-wraps the backup too", () => {
   const NEW = "the passphrase after the change";
   assert.equal(cli(["vault-passphrase", root], [`pin:${PIN}`, NEW]).code, 0);
   const bak = readFileSync(bakPath(root));
-  assert.throws(() => unwrapA(bak, PASS), "old passphrase opens the backup");
-  assert.deepEqual(unwrapA(bak, NEW), v);
+  assert.ok(!opensWith(bak, PASS), "old passphrase opens the backup");
+  assert.deepEqual(unwrapA(bak, NEW), unwrapA(readFileSync(vaultPath(root)), NEW));
+  assert.notDeepEqual(unwrapA(bak, NEW), v);
+});
+
+// Review fixes (checkpoint A).
+
+const opensWith = (buf, pass) => {
+  try {
+    unwrapA(buf, pass);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("an old copy and the old passphrase can't read anything saved after a change", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const oldCopy = readFileSync(vaultPath(root));
+  const NEW = "the passphrase after the change";
+  assert.equal(cli(["vault-passphrase", root], [`pin:${PIN}`, NEW]).code, 0);
+  assert.equal(
+    add(root, unwrapA(readFileSync(vaultPath(root)), NEW), "https://b.example", "b", "pw-secret-b")
+      .code,
+    0,
+  );
+  const now = readFileSync(vaultPath(root));
+  const oldV = unwrapA(oldCopy, PASS); // what someone with the old copy and passphrase gets
+  assert.throws(() => nodeRead(now, oldV), /MAC/);
+  assert.equal(open(root, vk(oldV)).code, 6, "the old vault key opens nothing");
+});
+
+test("a passphrase change opened with the passphrase unlinks the PIN until the key is linked again", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const NEW = "changed on another PC";
+  mkdirSync(otherPc, { recursive: true });
+  const r = cli(["vault-passphrase", root], [`passphrase:${PASS}`, NEW], exe, otherPc);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /linked/);
+  const buf = readFileSync(vaultPath(root));
+  assert.ok(
+    buf.subarray(WRAP_B, WRAP_B + WRAP).every((b) => b === 0),
+    "wrap B cleared",
+  );
+  assert.equal(open(root, `pin:${PIN}`).code, 5, "PIN no longer opens it");
+  assert.equal(entriesOf(open(root, `passphrase:${NEW}`))[0].username, "a");
+  assert.equal(cli(["vault-link", root], [`passphrase:${NEW}`, PIN]).code, 0);
+  assert.equal(entriesOf(open(root, `pin:${PIN}`))[0].username, "a");
+});
+
+test("a cut-off passphrase change never leaves the old and new passphrase both working", () => {
+  const NEW = "the passphrase after the change";
+  for (const point of ["temp-written", "rewrap-backup", "saved"]) {
+    const { root, v } = newVault();
+    assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+    const cut = cli(["vault-passphrase", root], [`pin:${PIN}`, NEW], exe, home, {
+      PLUGPASS_TEST_CUT_WRITE: point,
+    });
+    assert.equal(cut.code, 99, `${point}: ${cut.err}`);
+    // The next open evens the files out; then exactly one passphrase opens them, both of them.
+    assert.deepEqual(usernames(open(root, `pin:${PIN}`)), ["a"], point);
+    const main = readFileSync(vaultPath(root));
+    const bak = readFileSync(bakPath(root));
+    const working = [PASS, NEW].filter((p) => opensWith(main, p));
+    assert.equal(working.length, 1, `${point}: ${working}`);
+    assert.deepEqual(
+      [PASS, NEW].filter((p) => opensWith(bak, p)),
+      working,
+      `${point}: backup differs`,
+    );
+  }
+});
+
+test("a damaged wrap A or salt in the main file: the passphrase opens the backup", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  assert.equal(add(root, v, "https://b.example", "b", "pw-b").code, 0);
+  const good = readFileSync(vaultPath(root));
+  for (const offset of [40, WRAP_A + 3, WRAP_A + 90]) {
+    const bad = Buffer.from(good);
+    bad[offset] ^= 0x01;
+    writeFileSync(vaultPath(root), bad);
+    const r = open(root, `passphrase:${PASS}`);
+    assert.deepEqual(usernames(r), ["a"], `byte ${offset}`);
+    assert.match(r.err, NOTICE);
+  }
+  writeFileSync(vaultPath(root), good);
+  assert.equal(
+    open(root, "passphrase:not the right one at all").code,
+    3,
+    "still a wrong passphrase",
+  );
+});
+
+test("when the main file and the backup are unusable, a complete temp file is used", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const good = readFileSync(vaultPath(root));
+  writeFileSync(tmpPath(root), good);
+  writeFileSync(vaultPath(root), Buffer.alloc(400));
+  writeFileSync(bakPath(root), Buffer.alloc(400));
+  const r = open(root, `pin:${PIN}`);
+  assert.deepEqual(usernames(r), ["a"]);
+  assert.match(r.err, NOTICE);
+  // A temp file that doesn't verify is never used.
+  const bad = Buffer.from(good);
+  bad[HEADER + IV] ^= 1;
+  writeFileSync(tmpPath(root), bad);
+  assert.equal(open(root, `pin:${PIN}`).code, 6);
+});
+
+test("an older copy put back on the drive is noticed on this PC", () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const older = readFileSync(vaultPath(root));
+  assert.equal(add(root, v, "https://b.example", "b", "pw-b").code, 0);
+  assert.equal(add(root, v, "https://c.example", "c", "pw-c").code, 0);
+  const bak = readFileSync(bakPath(root));
+  writeFileSync(vaultPath(root), older);
+  const r = open(root, `pin:${PIN}`);
+  assert.deepEqual(usernames(r), ["a"]);
+  assert.match(r.err, /older than the ones this PC opened before/);
+  assert.deepEqual(
+    readFileSync(bakPath(root)),
+    bak,
+    "a rolled-back vault doesn't touch the backup",
+  );
+  mkdirSync(otherPc, { recursive: true });
+  assert.ok(!/older/.test(open(root, `passphrase:${PASS}`, otherPc).err), "another PC can't tell");
+  // Saving it makes it the current one: no more warning.
+  assert.equal(add(root, v, "https://d.example", "d", "pw-d").code, 0);
+  const after = open(root, `pin:${PIN}`);
+  assert.deepEqual(usernames(after), ["a", "d"]);
+  assert.ok(!/older/.test(after.err), after.err);
+  // The counter is in the encrypted, MACed contents.
+  const doc = nodeRead(readFileSync(vaultPath(root)), v);
+  assert.match(doc.vaultId, /^[0-9a-f]{32}$/);
+  assert.ok(doc.generation > nodeRead(older, v).generation);
 });
 
 // Starts a vault command that opens the vault, then waits (outside the key lock) before writing,
@@ -782,4 +925,24 @@ test("two writers at once: neither change is lost", async () => {
   assert.equal(cli(["vault-delete", root], [vk(v), id]).code, 0);
   assert.equal((await edit.done).code, 7);
   assert.deepEqual(usernames(open(root, vk(v))).sort(), ["a", "slow"]);
+});
+
+test("a main file damaged while a writer has the vault open: that writer saves nothing", async () => {
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  assert.equal(add(root, v, "https://b.example", "b", "pw-b").code, 0);
+  const slow = slowWriter(
+    ["vault-add", root],
+    [vk(v), "https://slow.example", "slow", "pw-slow"],
+    3000,
+  );
+  await slow.opened;
+  const damaged = Buffer.alloc(400);
+  writeFileSync(vaultPath(root), damaged);
+  const bak = readFileSync(bakPath(root));
+  const r = await slow.done;
+  assert.equal(r.code, 6, r.err);
+  assert.match(r.err, /since they were opened/);
+  assert.deepEqual(readFileSync(vaultPath(root)), damaged);
+  assert.deepEqual(readFileSync(bakPath(root)), bak);
 });

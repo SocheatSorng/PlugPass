@@ -1,6 +1,6 @@
 # Phase 7 plan: the vault on the drive
 
-Status: building (owner's OK 2026-11-28). Done: tasks 1-3; next: checkpoint A (security review).
+Status: building (owner's OK 2026-11-28). Done: tasks 1-3 and checkpoint A; next: task 4.
 Spec: [spec.md](spec.md) section 3 ("Vault on the drive", "Managing logins"), phase 7. Builds on
 phase 6 ([phase6-plan.md](phase6-plan.md)), whose fill, account list, session and lock handling stay
 as they are; only where the logins come from changes.
@@ -39,11 +39,22 @@ is built. Stop and report if either doesn't hold up.
 - **Wrap A** uses PBKDF2-SHA256(passphrase, salt, 600k minimum), then HMAC labels → AES key + MAC key.
 - **Wrap B** uses HMAC-SHA256(master, "PlugPass vault wrap v1"), then the same labels. The master
   secret only comes out of `plugpass.ppkey` with the PIN on this PC, so wrap B is useless elsewhere.
-- **Entries** are JSON: `{version: 1, entries: [{id, origin, username, password, created, updated}]}`.
-  Size limits, as for the key file: 1024 characters per field, 5000 entries, 8 MB file.
+- **Entries** are JSON: `{version: 1, vaultId, generation, entries: [{id, origin, username, password,
+  created, updated}]}`. Size limits, as for the key file: 1024 characters per field, 5000 entries,
+  8 MB file. `generation` goes up with every save (checkpoint A).
+- **Changing the passphrase makes a new V** (checkpoint A), so an old copy of the drive plus the old
+  passphrase opens nothing saved afterwards. Opened with the PIN, both wraps are made again; opened
+  with the passphrase (another PC, or a wiped key), wrap B is cleared and the PIN works again after
+  linking.
+- **Rollback warning** (checkpoint A): this PC remembers the highest `generation` it saw per vault
+  (`<DataDir>\vaults\<vaultId>.seen`, DPAPI) and warns when a vault opens with a lower one (an older
+  copy put back). Saving it makes it current. Another PC can't tell.
 - **Writing:** write `plugpass.ppvault.tmp`, flush to the device (write-through), read it back and
-  verify the MAC, keep the old file as `plugpass.ppvault.bak`, then rename. Opening checks the main
-  file and falls back to `.bak` (with a notice) if the main one is damaged.
+  verify the MAC, keep the old file as `plugpass.ppvault.bak`, then rename. A save that changes a wrap
+  writes the new file to `.bak` first, then renames, and the next open copies the main file to `.bak`
+  if their headers differ, so an old wrap never stays beside a new one. Opening checks the main file
+  and falls back to `.bak`, then a complete `.tmp` (with a notice), if the main one is damaged or its
+  wrap A doesn't open. A save never builds on the backup if the main file was damaged after opening.
 - **Locking:** the helper process behind the browser and the Saved logins window can both write. All
   writes take the existing key lock, and every write re-reads the vault first, so neither overwrites
   the other's change.
@@ -101,6 +112,20 @@ only wrap A; linking a new key rewrites only wrap B and the key ID.
 ### Checkpoint A: format proven
 Lint, build, all tests; security review (security-auditor agent) of the format, wraps and writes;
 fix all must-fix items with tests.
+
+**Done 2026-11-29.** Review: no must-fix; crypto construction judged sound. All 5 should-fix items and
+the nits fixed with tests, using the owner's decisions:
+1. V never changed on a passphrase change → a new V each time; wrap B cleared when opened with the
+   passphrase (owner: "unlink, offer relink").
+2. A cut between the save and the backup re-wrap could undo a passphrase change → wrap changes write
+   `.bak` first; Open evens out differing headers.
+3. A damaged wrap A or salt in the main file blocked the passphrase → it now tries the backup.
+4. No rollback detection → save counter + this PC's record + warning (owner: "counter + warning").
+5. FAT/exFAT renames aren't atomic → Open also tries a complete, verified `.tmp`.
+Nits: salt and wrap A built before either goes in the header; unpaired surrogates refused (not a
+crash); a save refuses when the main file was damaged after opening; the temp file is removed when a
+rename fails. Left as is: the read-back may come from Windows' cache (a weaker check than it sounds);
+`KeyLock` is `Local\` (one Windows session), which is fine for one user's helper and window.
 
 ### Task 4: passphrase rules and suggestion
 12+ characters, checked against a list of common passwords (decision 1); "Suggest" makes four random
@@ -163,6 +188,7 @@ I check results read-only, and the results are recorded in this file.
 | Two windows write at once and one change is lost | Med | Key lock around every write; re-read before write; test |
 | The passphrase is forgotten and the key file is wiped | Med | Shown once at setup to write down; phase 9 adds the recovery-code backup |
 | The vault file grows the drive's attack surface (a planted file) | Med | MAC checked before parsing; size and count limits; iteration cap like the key file |
+| An older valid copy is put back on the drive (deleted logins and an old passphrase return) | Med | Save counter + warning on this PC; a new vault key on each passphrase change. Another PC can't tell (accepted) |
 
 ## Decisions for the owner
 

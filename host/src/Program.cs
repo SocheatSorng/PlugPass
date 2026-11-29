@@ -477,9 +477,15 @@ namespace PlugPass
             }
             string how = StdIn.ReadLine() ?? "";
             Vault vault = null;
-            int code = Locked(delegate { return OpenVault(command, root, how, out vault); });
+            byte[] keyId = null;
+            byte[] master = null; // kept from a PIN open until the command ends (a passphrase change needs it)
+            int code = Locked(delegate { return OpenVault(command, root, how, out vault, out keyId, out master); });
             if (code != 0 || vault == null)
             {
+                if (master != null)
+                {
+                    Array.Clear(master, 0, master.Length);
+                }
                 return code;
             }
             try
@@ -487,6 +493,10 @@ namespace PlugPass
                 if (vault.FromBackup)
                 {
                     Console.Error.WriteLine("notice: " + Vault.BackupNotice);
+                }
+                if (vault.RolledBack)
+                {
+                    Console.Error.WriteLine("warning: " + Vault.RollbackNotice);
                 }
                 if (command == "vault-list")
                 {
@@ -501,11 +511,15 @@ namespace PlugPass
                     Console.Error.Flush();
                     System.Threading.Thread.Sleep(int.Parse(wait));
                 }
-                return Locked(delegate { return ChangeVault(command, root, vault); });
+                return Locked(delegate { return ChangeVault(command, root, vault, keyId, master); });
             }
             finally
             {
                 vault.Lock();
+                if (master != null)
+                {
+                    Array.Clear(master, 0, master.Length);
+                }
             }
         }
 
@@ -541,15 +555,16 @@ namespace PlugPass
         }
 
         // Called while holding KeyLock; the vault re-reads the drive before each change.
-        private static int ChangeVault(string command, string root, Vault vault)
+        private static int ChangeVault(string command, string root, Vault vault, byte[] keyId, byte[] master)
         {
             try
             {
                 switch (command)
                 {
                     case "vault-passphrase":
-                        vault.ChangePassphrase(StdIn.ReadLine());
-                        Console.WriteLine("Passphrase changed");
+                        vault.ChangePassphrase(StdIn.ReadLine(), keyId, master);
+                        Console.WriteLine(master != null ? "Passphrase changed"
+                            : "Passphrase changed; the PIN opens the saved logins again once the drive's key is linked");
                         return 0;
                     case "vault-link":
                         KeyFile kf;
@@ -632,9 +647,11 @@ namespace PlugPass
         // Opens the vault (falling back to its backup if the main file is damaged) as the "how" line
         // says. Returns an exit code; vault stays null when there is nothing to work with. Called
         // while holding KeyLock.
-        private static int OpenVault(string command, string root, string how, out Vault vault)
+        private static int OpenVault(string command, string root, string how, out Vault vault, out byte[] keyIdOut, out byte[] masterOut)
         {
             vault = null;
+            keyIdOut = null;
+            masterOut = null;
             if (!Vault.Exists(root))
             {
                 if (command == "vault-list")
@@ -662,7 +679,9 @@ namespace PlugPass
                 }
                 byte[] keyId = kf.KeyId;
                 byte[] master = kf.Payload.Master;
-                secret = master;
+                keyIdOut = keyId;
+                masterOut = master; // the caller clears it
+                secret = null;
                 unlock = delegate(Vault x) { return x.UnlockWithMaster(keyId, master); };
             }
             else

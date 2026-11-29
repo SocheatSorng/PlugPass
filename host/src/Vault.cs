@@ -38,7 +38,8 @@ namespace PlugPass
     //
     // V is a random 32-byte vault key; encKey / macKey = HMAC-SHA256(V, label), so V is never used
     // directly. The MAC is checked before anything is decrypted or parsed. Entries JSON:
-    //   { "version": 1, "entries": [ { id, origin, username, password, created, updated } ] }
+    //   { "version": 1, "vaultId": hex, "generation": save counter,
+    //     "entries": [ { id, origin, username, password, created, updated } ] }
     //
     // Each wrap: IV (16), AES-256-CBC of V (48), HMAC-SHA256 over the IV and ciphertext (32), under
     // encKey / macKey = HMAC-SHA256(base, wrap label), where the base is
@@ -94,6 +95,16 @@ namespace PlugPass
         // True when Open had to use the backup because the main file was missing or damaged. The
         // next save replaces the main file and keeps the backup as it is.
         internal bool FromBackup { get; private set; }
+
+        // True when the vault's save counter is lower than this PC has seen before: an older copy was
+        // put back on the drive. A save makes it current again.
+        internal bool RolledBack { get; private set; }
+
+        internal const string RollbackNotice = "These saved logins are older than the ones this PC opened before: "
+            + "an old copy may have been put back on the drive. Check your logins, and change the passphrase if you didn't expect this.";
+
+        private long _generation; // save counter, inside the encrypted JSON
+        private string _vaultId;  // random, hex; names this PC's record of the highest counter seen
 
         internal const string BackupNotice = "The saved logins file on this drive was damaged, so PlugPass opened its backup copy. "
             + "The most recent change may be missing.";
@@ -152,6 +163,10 @@ namespace PlugPass
                     return "The passphrase can't contain control characters.";
                 }
             }
+            if (CannotNormalize(passphrase))
+            {
+                return "The passphrase contains characters that can't be used.";
+            }
             return null;
         }
 
@@ -181,6 +196,7 @@ namespace PlugPass
             vault.SetKey(v);
             Clear(v);
             vault.Entries = new List<LoginEntry>();
+            vault._vaultId = Program.Hex(KeyFile.Random(16));
             vault.SetPassphraseWrap(passphrase);
             vault.SetMasterWrap(keyId, master);
             Directory.CreateDirectory(Path.Combine(root, KeyFile.FolderName));
@@ -204,44 +220,122 @@ namespace PlugPass
         }
 
         // Opens the vault: reads the main file and unlocks it with "unlock" (one of the Unlock*
-        // methods). Only when the main file is missing or damaged does it try the backup the last
-        // save kept (FromBackup is then set). A wrong passphrase, a vault that isn't linked or a newer
-        // format never falls back. Null unless status is Ok. Call while holding KeyLock.
+        // methods). When the main file is missing or damaged, or its wrap A doesn't open (a damaged
+        // salt or wrap looks like a wrong passphrase), it tries the backup the last save kept, then a
+        // complete temp file a cut-off save left; FromBackup is then set. A vault that isn't linked or
+        // a newer format never falls back. Then it checks the save counter against what this PC saw
+        // (RolledBack) and, when the main file opened, repairs a backup a cut-off wrap change left
+        // behind. Null unless status is Ok. Call while holding KeyLock.
         internal static Vault Open(string root, Func<Vault, VaultStatus> unlock, out VaultStatus status, out int foundVersion)
+        {
+            Vault vault = OpenFiles(root, unlock, out status, out foundVersion);
+            if (vault != null)
+            {
+                vault.CheckGeneration();
+                if (!vault.FromBackup && !vault.RolledBack)
+                {
+                    vault.SyncBackup();
+                }
+            }
+            return vault;
+        }
+
+        private static Vault OpenFiles(string root, Func<Vault, VaultStatus> unlock, out VaultStatus status, out int foundVersion)
         {
             Vault main = LoadFile(root, PathFor(root), out status, out foundVersion);
             if (main != null)
             {
                 status = unlock(main);
-                if (status != VaultStatus.Damaged)
+                if (status == VaultStatus.Ok)
                 {
-                    return status == VaultStatus.Ok ? main : null;
+                    return main;
+                }
+                if (status != VaultStatus.Damaged && status != VaultStatus.WrongPassphrase)
+                {
+                    return null; // not linked: only the passphrase opens it, whichever file
                 }
             }
             else if (status != VaultStatus.NoVault && status != VaultStatus.Damaged)
             {
-                return null; // a newer format: the older backup must not replace it
+                return null; // a newer format: an older backup must not replace it
             }
-            VaultStatus mainStatus = status;
-            VaultStatus bakStatus;
-            int bakVersion;
-            Vault bak = LoadFile(root, BackupPathFor(root), out bakStatus, out bakVersion);
-            if (bak == null)
+            VaultStatus result = status; // NoVault, Damaged or WrongPassphrase
+            foreach (string path in new[] { BackupPathFor(root), PathFor(root) + ".tmp" })
             {
-                status = mainStatus == VaultStatus.NoVault && bakStatus != VaultStatus.NoVault ? VaultStatus.Damaged : mainStatus;
-                return null;
+                VaultStatus s;
+                int version;
+                Vault other = LoadFile(root, path, out s, out version);
+                if (other == null)
+                {
+                    if (s != VaultStatus.NoVault && result == VaultStatus.NoVault)
+                    {
+                        result = VaultStatus.Damaged;
+                    }
+                    continue;
+                }
+                s = unlock(other);
+                if (s == VaultStatus.Ok)
+                {
+                    other.FromBackup = true;
+                    status = VaultStatus.Ok;
+                    return other;
+                }
+                if (result == VaultStatus.NoVault)
+                {
+                    result = s == VaultStatus.WrongPassphrase || s == VaultStatus.NotLinked ? s : VaultStatus.Damaged;
+                }
             }
-            status = unlock(bak);
-            if (status == VaultStatus.Ok)
-            {
-                bak.FromBackup = true;
-                return bak;
-            }
-            if (mainStatus == VaultStatus.Damaged)
-            {
-                status = VaultStatus.Damaged;
-            }
+            status = result;
             return null;
+        }
+
+        // Compares the save counter with the highest this PC has seen for this vault. Lower means an
+        // older copy was put back on the drive (deleted logins and old wraps come back with it); one
+        // lower is expected after falling back to the backup.
+        private void CheckGeneration()
+        {
+            if (_vaultId == null)
+            {
+                return;
+            }
+            long seen = VaultSeen.Load(_vaultId);
+            if (seen >= 0 && _generation < seen - (FromBackup ? 1 : 0))
+            {
+                RolledBack = true;
+            }
+            else if (_generation > seen)
+            {
+                VaultSeen.Save(_vaultId, _generation);
+            }
+        }
+
+        // The backup normally has the main file's header. If it doesn't (a save that changed a wrap
+        // was cut off, or the backup is damaged), it gets the main file again, so an old passphrase or
+        // key never keeps opening the backup. Best effort.
+        private void SyncBackup()
+        {
+            string bak = BackupPathFor(_root);
+            if (!File.Exists(bak))
+            {
+                return;
+            }
+            VaultStatus s;
+            int version;
+            Vault b = LoadFile(_root, bak, out s, out version);
+            if (s == VaultStatus.UnknownVersion || (b != null && Bytes.FixedTimeEquals(b._header, _header)))
+            {
+                return;
+            }
+            try
+            {
+                DriveFile.Replace(bak, Bytes.Concat(_header, _body), "the saved logins backup");
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         private static byte[] ReadChecked(string path, out VaultStatus status, out int foundVersion)
@@ -321,11 +415,11 @@ namespace PlugPass
         // Opens wrap A with the passphrase (PBKDF2 with the file's salt and iterations), then Unlock.
         internal VaultStatus UnlockWithPassphrase(string passphrase)
         {
-            if (passphrase == null || passphrase.Length > MaxField)
+            if (passphrase == null || passphrase.Length > MaxField || CannotNormalize(passphrase))
             {
                 return VaultStatus.WrongPassphrase;
             }
-            byte[] baseKey = PassphraseBase(passphrase);
+            byte[] baseKey = PassphraseBase(passphrase, Slice(_header, SaltOffset, 16));
             byte[] v = Unwrap(WrapAOffset, baseKey);
             Clear(baseKey);
             if (v == null)
@@ -357,19 +451,38 @@ namespace PlugPass
             return status;
         }
 
-        // Rewrites wrap A under a new passphrase (new salt) and saves; wrap B is untouched.
-        internal void ChangePassphrase(string passphrase)
+        // Sets a new passphrase and saves under a NEW vault key, so an old copy of the drive plus the
+        // old passphrase opens nothing saved from now on. Wrap B is made again with the master secret
+        // of the drive key (keyId, master) when given (the PIN opened the vault on this PC); without
+        // it wrap B is cleared, and the PIN opens the vault again only after LinkKey.
+        internal void ChangePassphrase(string passphrase, byte[] keyId, byte[] master)
         {
             RequireUnlocked();
-            Reload(); // keep what another window saved since this one opened
             string problem = CheckPassphrase(passphrase);
             if (problem != null)
             {
                 throw new ArgumentException(problem);
             }
+            if (master != null && (keyId == null || keyId.Length != KeyIdLength || master.Length != 32))
+            {
+                throw new ArgumentException("Bad key ID or master secret.");
+            }
+            Reload(); // keep what another window saved since this one opened
+            List<LoginEntry> entries = Entries;
+            byte[] v = KeyFile.Random(VaultKeyLength);
+            SetKey(v); // forgets the old vault key
+            Clear(v);
+            Entries = entries;
             SetPassphraseWrap(passphrase);
-            Save();
-            RewrapBackup(); // so the old passphrase opens neither file
+            if (master != null)
+            {
+                SetMasterWrap(keyId, master);
+            }
+            else
+            {
+                Array.Clear(_header, WrapBOffset, WrapLength);
+            }
+            Save(true);
         }
 
         // Links the vault to a (new) drive key: rewrites wrap B and the key ID and saves; wrap A is
@@ -383,8 +496,7 @@ namespace PlugPass
                 throw new ArgumentException("Bad key ID or master secret.");
             }
             SetMasterWrap(keyId, master);
-            Save();
-            RewrapBackup();
+            Save(true);
         }
 
         // Re-reads the vault from the drive with the vault key already in memory, so a change another
@@ -401,25 +513,32 @@ namespace PlugPass
             {
                 throw new IOException(Describe(status, foundVersion) + " Nothing was saved.");
             }
+            if (fresh.FromBackup && !FromBackup)
+            {
+                // The main file this one opened was damaged or replaced meanwhile: don't quietly build
+                // on the older backup.
+                fresh.Lock();
+                throw new IOException("The saved logins on this drive were damaged or replaced since they were opened. "
+                    + "Nothing was saved; open them again.");
+            }
             _header = fresh._header;
             _body = fresh._body;
             Entries = fresh.Entries;
-            FromBackup = fresh.FromBackup;
+            _generation = fresh._generation;
+            _vaultId = fresh._vaultId;
+            RolledBack = fresh.RolledBack;
+            fresh.Entries = null;
             fresh.Lock();
-        }
-
-        // After a save that changed a wrap, the backup gets the same new file, so the old wrap (and an
-        // old passphrase) opens nothing on the drive.
-        private void RewrapBackup()
-        {
-            DriveFile.Replace(BackupPathFor(_root), Bytes.Concat(_header, _body), "the saved logins backup");
         }
 
         // The safe save: write a temp file through to the drive and read it back; keep the current
         // main file as the backup; then move the temp file in. A drive pulled out at any point leaves
         // the old logins (main file, or the backup) or the new ones. When this vault came from the
         // backup, the damaged main file is replaced and the good backup kept.
-        private void WriteFile(byte[] all)
+        // rewrap (a wrap or the vault key changed): the backup gets the NEW file before the main file
+        // is replaced, so no old wrap is left beside the new one once the save is done; a cut-off save
+        // is evened out by the next Open (SyncBackup) either way.
+        private void WriteFile(byte[] all, bool rewrap)
         {
             string path = PathFor(_root);
             string temp = path + ".tmp";
@@ -432,17 +551,31 @@ namespace PlugPass
                 DriveFile.DeleteQuietly(temp);
                 throw new IOException("The saved logins didn't read back correctly from the drive; nothing was changed.");
             }
-            if (!FromBackup && File.Exists(path))
+            try
             {
-                DriveFile.Move(path, BackupPathFor(_root), "the saved logins backup");
-                TestCut("backup-made");
+                if (rewrap)
+                {
+                    DriveFile.Replace(BackupPathFor(_root), all, "the saved logins backup");
+                    TestCut("rewrap-backup");
+                }
+                else if (!FromBackup && File.Exists(path))
+                {
+                    DriveFile.Move(path, BackupPathFor(_root), "the saved logins backup");
+                    TestCut("backup-made");
+                }
+                DriveFile.Move(temp, path, "the saved logins");
             }
-            DriveFile.Move(temp, path, "the saved logins");
+            catch (IOException)
+            {
+                DriveFile.DeleteQuietly(temp);
+                throw;
+            }
             TestCut("saved");
             FromBackup = false;
         }
 
-        // The temp file as read from the drive: the right length and a MAC that verifies.
+        // The temp file as read back: the right length and a MAC that verifies. (Windows may answer
+        // from its cache, so this mainly catches a write that failed or went elsewhere.)
         private bool ReadsBack(string temp, int length)
         {
             byte[] back;
@@ -451,6 +584,10 @@ namespace PlugPass
                 back = File.ReadAllBytes(temp);
             }
             catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
             {
                 return false;
             }
@@ -511,12 +648,15 @@ namespace PlugPass
             Entries = null;
         }
 
+        // New salt and wrap A, both made before either goes into the header.
         private void SetPassphraseWrap(string passphrase)
         {
-            Buffer.BlockCopy(KeyFile.Random(16), 0, _header, SaltOffset, 16);
-            byte[] baseKey = PassphraseBase(passphrase);
-            Buffer.BlockCopy(Wrap(baseKey), 0, _header, WrapAOffset, WrapLength);
+            byte[] salt = KeyFile.Random(16);
+            byte[] baseKey = PassphraseBase(passphrase, salt);
+            byte[] wrap = Wrap(baseKey);
             Clear(baseKey);
+            Buffer.BlockCopy(salt, 0, _header, SaltOffset, 16);
+            Buffer.BlockCopy(wrap, 0, _header, WrapAOffset, WrapLength);
         }
 
         private void SetMasterWrap(byte[] keyId, byte[] master)
@@ -527,12 +667,26 @@ namespace PlugPass
             Clear(baseKey);
         }
 
-        private byte[] PassphraseBase(string passphrase)
+        private byte[] PassphraseBase(string passphrase, byte[] salt)
         {
             byte[] p = Bytes.Utf8(passphrase.Normalize(NormalizationForm.FormC));
-            byte[] baseKey = Pbkdf2.DeriveSha256(p, Slice(_header, SaltOffset, 16), BitConverter.ToInt32(_header, IterationsOffset), 32);
+            byte[] baseKey = Pbkdf2.DeriveSha256(p, salt, BitConverter.ToInt32(_header, IterationsOffset), 32);
             Clear(p);
             return baseKey;
+        }
+
+        // True for text Unicode normalization refuses (an unpaired surrogate, say).
+        private static bool CannotNormalize(string s)
+        {
+            try
+            {
+                s.Normalize(NormalizationForm.FormC);
+                return false;
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
         }
 
         private static byte[] MasterBase(byte[] master)
@@ -718,8 +872,20 @@ namespace PlugPass
         // Encrypts the entries under V (fresh IV), MACs the whole file and writes it.
         internal void Save()
         {
+            Save(false);
+        }
+
+        // The save counter goes above anything this PC has seen, so saving an older copy (after the
+        // rollback warning) makes it the current one.
+        private void Save(bool rewrap)
+        {
             RequireUnlocked();
-            byte[] plain = Bytes.Utf8(Json.Write(ToJson(Entries), MaxFileBytes));
+            if (_vaultId == null)
+            {
+                _vaultId = Program.Hex(KeyFile.Random(16));
+            }
+            _generation = Math.Max(_generation, VaultSeen.Load(_vaultId)) + 1;
+            byte[] plain = Bytes.Utf8(Json.Write(ToJson(Entries, _generation, _vaultId), MaxFileBytes));
             try
             {
                 if (plain.Length > MaxFileBytes - MinFileBytes)
@@ -735,7 +901,9 @@ namespace PlugPass
                 }
                 byte[] signed = Bytes.Concat(_header, iv, ct);
                 _body = Bytes.Concat(iv, ct, Mac(signed));
-                WriteFile(Bytes.Concat(_header, _body));
+                WriteFile(Bytes.Concat(_header, _body), rewrap);
+                VaultSeen.Save(_vaultId, _generation);
+                RolledBack = false;
             }
             finally
             {
@@ -775,7 +943,7 @@ namespace PlugPass
                     plain = dec.TransformFinalBlock(ct, 0, ct.Length);
                 }
                 Dictionary<string, object> doc = Json.Parse(new UTF8Encoding(false, true).GetString(plain), MaxFileBytes);
-                return doc == null ? null : FromJson(doc);
+                return doc == null ? null : FromJson(doc, out _generation, out _vaultId);
             }
             catch (CryptographicException)
             {
@@ -795,12 +963,44 @@ namespace PlugPass
             }
         }
 
-        private static List<LoginEntry> FromJson(Dictionary<string, object> doc)
+        // "generation" (save counter) and "vaultId" (random, hex) are written by every save; a vault
+        // without them (made by the tests) counts as generation 0 with no ID.
+        private static List<LoginEntry> FromJson(Dictionary<string, object> doc, out long generation, out string vaultId)
         {
+            generation = 0;
+            vaultId = null;
             object version;
             if (!doc.TryGetValue("version", out version) || !(version is int) || (int)version != EntriesVersion)
             {
                 return null;
+            }
+            object g;
+            if (doc.TryGetValue("generation", out g))
+            {
+                if (g is int)
+                {
+                    generation = (int)g;
+                }
+                else if (g is long)
+                {
+                    generation = (long)g;
+                }
+                else
+                {
+                    return null;
+                }
+                if (generation < 0)
+                {
+                    return null;
+                }
+            }
+            if (doc.ContainsKey("vaultId"))
+            {
+                vaultId = Json.Str(doc, "vaultId");
+                if (vaultId == null || !IsHexId(vaultId))
+                {
+                    return null;
+                }
             }
             object[] items = Json.Arr(doc, "entries");
             if (items == null || items.Length > MaxEntries)
@@ -840,7 +1040,24 @@ namespace PlugPass
             return s != null && s.Length <= MaxField ? s : null;
         }
 
-        private static Dictionary<string, object> ToJson(List<LoginEntry> entries)
+        // 32 lowercase hex characters (also safe as a file name).
+        private static bool IsHexId(string s)
+        {
+            if (s.Length != 32)
+            {
+                return false;
+            }
+            foreach (char c in s)
+            {
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static Dictionary<string, object> ToJson(List<LoginEntry> entries, long generation, string vaultId)
         {
             List<object> items = new List<object>(entries.Count);
             foreach (LoginEntry e in entries)
@@ -856,6 +1073,8 @@ namespace PlugPass
             }
             Dictionary<string, object> doc = new Dictionary<string, object>();
             doc["version"] = EntriesVersion;
+            doc["vaultId"] = vaultId;
+            doc["generation"] = generation;
             doc["entries"] = items;
             return doc;
         }
@@ -932,6 +1151,71 @@ namespace PlugPass
             byte[] r = new byte[count];
             Buffer.BlockCopy(a, offset, r, 0, count);
             return r;
+        }
+    }
+
+    // The highest save counter this PC has seen for each vault, so an older copy put back on the
+    // drive is noticed: <DataDir>\vaults\<vault ID>.seen, DPAPI (current user). Another PC has its
+    // own record (or none), so it can't tell. Best effort: an unreadable record counts as none.
+    internal static class VaultSeen
+    {
+        private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("PlugPass vault seen v1");
+
+        private static string PathFor(string vaultId)
+        {
+            return Path.Combine(Path.Combine(AppPaths.DataDir, "vaults"), vaultId + ".seen");
+        }
+
+        // -1 when there is no record.
+        internal static long Load(string vaultId)
+        {
+            string path = PathFor(vaultId);
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    return -1;
+                }
+                byte[] plain = ProtectedData.Unprotect(File.ReadAllBytes(path), Entropy, DataProtectionScope.CurrentUser);
+                long n;
+                return long.TryParse(Encoding.ASCII.GetString(plain), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out n) ? n : -1;
+            }
+            catch (CryptographicException)
+            {
+                return -1;
+            }
+            catch (IOException)
+            {
+                return -1;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return -1;
+            }
+        }
+
+        internal static void Save(string vaultId, long generation)
+        {
+            string path = PathFor(vaultId);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                string temp = path + ".tmp";
+                byte[] plain = Encoding.ASCII.GetBytes(generation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                File.WriteAllBytes(temp, ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser));
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+                File.Move(temp, path);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
     }
 }
