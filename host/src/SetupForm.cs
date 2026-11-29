@@ -341,7 +341,7 @@ namespace PlugPass
         }
 
         // No vault yet: create one (PIN + passphrase). Otherwise unlock it with the PIN or the
-        // passphrase, offer to move the phase 6 test logins in, and show the Saved logins window.
+        // passphrase, then show the Saved logins window.
         private void OpenSavedLogins()
         {
             DriveItem d = _drives.SelectedItem as DriveItem;
@@ -393,54 +393,11 @@ namespace PlugPass
                     MessageBox.Show(this, Vault.RollbackNotice, "PlugPass", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
-            OfferSpikeImport(vault);
             using (SavedLoginsForm f = new SavedLoginsForm(root, vault))
             {
                 f.ShowDialog(this);
             }
             UpdateState();
-        }
-
-        // Phase 6 kept test logins on this PC (spike-logins.bin). Move them into the vault if the
-        // owner agrees, then delete that file (phase 7 decision 2).
-        private void OfferSpikeImport(Vault vault)
-        {
-            int count = VaultSetup.SpikeCount();
-            if (count == 0)
-            {
-                SpikeImport.Delete();
-                return;
-            }
-            if (count < 0)
-            {
-                return; // no file, or unreadable: nothing to move (an unreadable file is left alone)
-            }
-            if (MessageBox.Show(this, "PlugPass found " + count + (count == 1 ? " test login" : " test logins")
-                    + " from phase 6 on this PC. Move " + (count == 1 ? "it" : "them") + " into the saved logins on this drive?\n\n"
-                    + "The test file on this PC is deleted afterwards.", "PlugPass",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-            {
-                return;
-            }
-            string problem = "A PlugPass window is busy; nothing was moved.";
-            int moved = 0;
-            int skipped = 0;
-            try
-            {
-                using (KeyLock held = KeyLock.Acquire(5000))
-                {
-                    if (held != null)
-                    {
-                        problem = VaultSetup.ImportSpike(vault, out moved, out skipped);
-                    }
-                }
-            }
-            catch (IOException ex)
-            {
-                problem = "Couldn't save to the drive: " + ex.Message;
-            }
-            MessageBox.Show(this, problem ?? (moved + " moved" + (skipped > 0 ? ", " + skipped + " already saved or not usable" : "") + "."),
-                "PlugPass", MessageBoxButtons.OK, problem == null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
 
         private void ShowMessage(string text, bool isProblem)

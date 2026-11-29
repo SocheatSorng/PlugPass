@@ -1,20 +1,20 @@
 // The logic behind "Saved logins..." in PlugPass setup (phase 7 task 6), driven through the test
-// build: creating the vault (VaultSetup.Create, also used by vault-create), search, the site box,
-// and moving the phase 6 test logins (spike-logins.bin) into the vault. The windows themselves are
+// build: creating the vault (VaultSetup.Create, also used by vault-create), search and the site box
+// (the phase 6 spike import was removed in phase 10). The windows themselves are
 // checked by screenshots (winforms-ui-designer). A folder stands in for the drive; data is fake.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const exe = fileURLToPath(new URL("../bin/test/PlugPass.exe", import.meta.url));
+const realExe = fileURLToPath(new URL("../bin/PlugPass.exe", import.meta.url));
 const out = fileURLToPath(new URL("./out/node-saved-logins", import.meta.url));
 const home = join(out, "home");
 const PIN = "correct-horse-1";
 const PASS = "saved logins passphrase";
-const spikePath = join(home, "spike-logins.bin");
 
 function cli(args, lines = []) {
   const r = spawnSync(exe, args, {
@@ -40,23 +40,6 @@ const entries = (root) => {
   assert.equal(r.code, 0, r.err);
   return JSON.parse(r.out).entries;
 };
-
-// The phase 6 store, written the way phase 6 did: DPAPI (current user, this test home only).
-function writeSpike(doc) {
-  const r = spawnSync(
-    "powershell",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "Add-Type -AssemblyName System.Security; [IO.File]::WriteAllBytes($env:PP_OUT, " +
-        "[Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($env:PP_DOC), " +
-        "[Text.Encoding]::ASCII.GetBytes('PlugPass spike logins v1'), 'CurrentUser'))",
-    ],
-    { env: { ...process.env, PP_OUT: spikePath, PP_DOC: JSON.stringify(doc) } },
-  );
-  assert.equal(r.status, 0, r.stderr.toString());
-}
 
 before(() => {
   assert.ok(existsSync(exe), "build first: .\\build.ps1");
@@ -136,70 +119,22 @@ test("creating: passphrase rules, a wrong PIN and an existing vault are refused"
   assert.equal(cli(["vault-create", root], [PIN, PASS]).code, 7);
 });
 
-test("the phase 6 test logins move into the vault, then their file is deleted", () => {
+test("the phase 6 spike code is gone; leftover spike files on this PC are never touched", () => {
+  assert.ok(!existsSync(new URL("../host/src/SpikeImport.cs", import.meta.url)));
+  const leftovers = ["spike-logins.bin", "spike-master.bin"].map((f) => join(home, f));
+  for (const f of leftovers) writeFileSync(f, "left over from phase 1 / phase 6");
   const root = newVault();
-  assert.equal(
-    cli(["vault-add", root], [`pin:${PIN}`, "https://github.com", "alice", "pw-old"]).code,
-    0,
-  );
-  writeSpike({
-    version: 1,
-    logins: [
-      {
-        id: "a",
-        origin: "https://github.com",
-        username: "alice",
-        password: "pw-dup",
-        created: "",
-        updated: "",
-      },
-      {
-        id: "b",
-        origin: "https://github.com",
-        username: "bob",
-        password: "pw-bob",
-        created: "",
-        updated: "",
-      },
-      {
-        id: "c",
-        origin: "https://example.com",
-        username: "carol",
-        password: "pw-carol",
-        created: "",
-        updated: "",
-      },
-      {
-        id: "d",
-        origin: "http://insecure.example",
-        username: "dan",
-        password: "pw-dan",
-        created: "",
-        updated: "",
-      },
-    ],
-  });
-  const r = cli(["vault-import-spike", root], [`pin:${PIN}`]);
-  assert.equal(r.code, 0, r.err);
-  assert.equal(r.out.trim(), "moved 2 skipped 2");
-  assert.ok(!existsSync(spikePath), "spike-logins.bin deleted");
-  const all = entries(root).map((e) => `${e.origin} ${e.username} ${e.password}`);
-  assert.deepEqual(all.sort(), [
-    "https://example.com carol pw-carol",
-    "https://github.com alice pw-old", // already saved: the vault's own password stays
-    "https://github.com bob pw-bob",
-  ]);
-});
-
-test("an unreadable phase 6 file is left alone and nothing is moved", () => {
-  const root = newVault();
-  writeFileSync(spikePath, "not DPAPI data");
-  const r = cli(["vault-import-spike", root], [`pin:${PIN}`]);
-  assert.equal(r.code, 6);
-  assert.match(r.err, /can't be read/);
-  assert.ok(existsSync(spikePath));
+  assert.equal(cli(["vault-import-spike", root], [`pin:${PIN}`]).code, 2, "no such command");
   assert.deepEqual(entries(root), []);
-  rmSync(spikePath);
+  for (const f of leftovers) assert.ok(existsSync(f), `${f} left for the owner to delete`);
+  // Neither build carries the spike paths (.NET keeps string literals as UTF-16).
+  for (const program of [exe, realExe]) {
+    const text = readFileSync(program).toString("utf16le");
+    for (const s of ["spike-logins", "spike logins", "phase 6"]) {
+      assert.ok(!text.includes(s), `${program} has "${s}"`);
+    }
+  }
+  for (const f of leftovers) rmSync(f);
 });
 
 // Checkpoint B review fixes.

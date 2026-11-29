@@ -5,7 +5,7 @@ using System.IO;
 namespace PlugPass
 {
     // What the "Saved logins..." part of PlugPass setup does, apart from its windows, so the tests can
-    // drive the same code: create the vault, move the phase 6 test logins into it, search.
+    // drive the same code: create the vault, search.
     internal static class VaultSetup
     {
         // Creates the vault on a drive whose key this PC opens with the PIN (wrap B needs the master
@@ -107,46 +107,6 @@ namespace PlugPass
                 return "The saved logins were set up, but the backup couldn't be restored: " + ex.Message
                     + " Open Saved logins and use Restore... to try again.";
             }
-        }
-
-        // How many phase 6 test logins wait in spike-logins.bin; -1 when there is no file, -2 when it
-        // can't be read.
-        internal static int SpikeCount()
-        {
-            if (!SpikeImport.Exists)
-            {
-                return -1;
-            }
-            List<LoginEntry> list = SpikeImport.Load();
-            return list == null ? -2 : list.Count;
-        }
-
-        // Moves the phase 6 test logins into the vault (after the owner agreed), then deletes
-        // spike-logins.bin. A login the vault refuses (bad site, already saved) is skipped. The file
-        // stays when it can't be read or a save fails. Call while holding KeyLock.
-        internal static string ImportSpike(Vault vault, out int moved, out int skipped)
-        {
-            moved = 0;
-            skipped = 0;
-            List<LoginEntry> list = SpikeImport.Load();
-            if (list == null)
-            {
-                return "The phase 6 test logins on this PC can't be read; nothing was moved.";
-            }
-            foreach (LoginEntry e in list)
-            {
-                try
-                {
-                    vault.Add(e.Origin, e.Username, e.Password);
-                    moved++;
-                }
-                catch (ArgumentException)
-                {
-                    skipped++;
-                }
-            }
-            SpikeImport.Delete();
-            return null;
         }
 
         // Logins whose site or username contains the query (any case), sorted by site then username.

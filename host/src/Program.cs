@@ -501,7 +501,7 @@ namespace PlugPass
         private static readonly string[] VaultCommands =
         {
             "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete", "vault-passphrase", "vault-link",
-            "vault-search", "vault-import-spike", "vault-window-lock-test",
+            "vault-search", "vault-window-lock-test",
         };
 
         // Test build only (the Saved logins window replaces these in task 6). Secrets come on stdin,
@@ -516,7 +516,6 @@ namespace PlugPass
         //   vault-passphrase <dir>   open, new passphrase
         //   vault-link <dir>         open, PIN of the drive's current key
         //   vault-search <dir>       open, query          prints the matches like vault-list
-        //   vault-import-spike <dir> open                 moves the phase 6 test logins in
         //   vault-window-lock-test <dir> open             Saved logins window: lock while editing
         // Phase 9 (backup, restore, import), with a file or folder as the second argument:
         //   vault-backup <dir> <folder>   open           prints "code <recovery code>" and "file <path>"
@@ -646,16 +645,6 @@ namespace PlugPass
                             Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
                         }
                         Console.WriteLine("Linked to key " + Hex(kf.KeyId));
-                        return 0;
-                    case "vault-import-spike":
-                        int moved;
-                        int skipped;
-                        string problem = VaultSetup.ImportSpike(vault, out moved, out skipped);
-                        if (problem != null)
-                        {
-                            return Fail(6, problem);
-                        }
-                        Console.WriteLine("moved " + moved + " skipped " + skipped);
                         return 0;
                     case "vault-add":
                         Console.WriteLine("Saved login " + vault.Add(StdIn.ReadLine(), StdIn.ReadLine(), StdIn.ReadLine()));
