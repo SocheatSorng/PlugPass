@@ -82,8 +82,11 @@ the recovery code, the passphrase or the logins.
 
 | Step | Result | Notes |
 |---|---|---|
-| 1 Build, buttons | | |
-| 2 Back up | | |
-| 3 Restore onto a spare drive | | |
-| 4 Restore onto your own drive | | |
-| 5 Import from Brave | | |
+| 1 Build, buttons | Pass | Back up..., Restore..., Import... under Delete |
+| 2 Back up | Pass | Code shown once; Ctrl+C blocked. The first code was shared in a screenshot, so that file was deleted and a new backup made (`-2`: nothing overwritten). Led to the Copy button (decision 3 changed). Same-drive warning not tried by hand (covered by code review only) |
+| 3 Restore onto a spare drive | Pass | Typo caught; "Create will also restore 2 logins"; "Added 2, updated 0, already up to date 0, skipped 0"; drive layout checked read-only (vault, .bak, no .tmp). Filling GitHub from the spare drive not confirmed |
+| 4 Restore onto your own drive | Pass | Typo message; "Added 0, updated 0, already up to date 2, skipped 0. Nothing on the drive was changed." |
+| 5 Import from Brave | Pass | "Added 134. Skipped 44: 2 already saved, 39 not https, 3 without a username or password."; again: "Added 0. Skipped 178: 136 already saved, ..."; delete notice shown |
+
+Tested 2026-11-29 by the owner. The new backup after the import was skipped: the only backup holds the
+2 logins from before it, so make a new one.
