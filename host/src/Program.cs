@@ -69,7 +69,8 @@ namespace PlugPass
             }
             if (args.Length >= 1 && args[0].StartsWith("chrome-extension://", StringComparison.Ordinal))
             {
-                // Browsers already enforce allowed_origins; this also stops other programs posing as one.
+                // Browsers already enforce allowed_origins. Any program can pass this fixed argument, so
+                // this only refuses other extensions' IDs; it is no defence against local programs.
                 if (args[0] != ExtensionOrigin)
                 {
                     return Fail(2, "Unknown extension.");

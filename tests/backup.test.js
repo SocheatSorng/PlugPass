@@ -455,6 +455,22 @@ test("a wrong code or a bad file on a new drive creates nothing", () => {
   assert.ok(existsSync(vaultPath(fresh)));
 });
 
+test("the restore summary can't be spoofed by names in a crafted backup", () => {
+  // A username with a line break or a right-to-left override could fake a line of the summary.
+  const fresh = newDrive();
+  const b = nodeBackup([
+    login(1, { username: "a\u202Eb" }),
+    login(2, { username: "x\n\nNothing on the drive was changed." }),
+  ]);
+  const r = restoreNew(fresh, b.file, b.code);
+  assert.equal(r.code, 0, r.err);
+  const lines = r.out.split(/\r?\n/);
+  for (const line of lines.filter((l) => l.startsWith("added: "))) {
+    assert.doesNotMatch(line, /[\u202A-\u202E\u2066-\u2069]/, line);
+  }
+  assert.ok(!lines.includes("Nothing on the drive was changed."), r.out);
+});
+
 test("restore merges: newer wins, older is kept, nothing is deleted, the counts are right", () => {
   const old = "2020-01-01T00:00:00Z";
   const fresh = newDrive();

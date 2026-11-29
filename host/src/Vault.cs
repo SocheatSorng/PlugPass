@@ -974,7 +974,7 @@ namespace PlugPass
                     n.Updated = Format(Stamp(b.Updated, now, now));
                     Entries.Add(n);
                     r.Added++;
-                    r.AddedLogins.Add(VaultSetup.SiteName(n.Origin) + " (" + n.Username + ")");
+                    r.AddedLogins.Add(SaveLoginForm.Displayed(VaultSetup.SiteName(n.Origin) + " (" + n.Username + ")"));
                 }
                 else if (string.Equals(e.Password, b.Password, StringComparison.Ordinal))
                 {
@@ -985,7 +985,7 @@ namespace PlugPass
                     e.Password = b.Password;
                     e.Updated = Format(Stamp(b.Updated, now, now));
                     r.Updated++;
-                    r.UpdatedLogins.Add(VaultSetup.SiteName(e.Origin) + " (" + e.Username + ")");
+                    r.UpdatedLogins.Add(SaveLoginForm.Displayed(VaultSetup.SiteName(e.Origin) + " (" + e.Username + ")"));
                 }
                 else
                 {

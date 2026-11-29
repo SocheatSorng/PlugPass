@@ -45,6 +45,7 @@ namespace PlugPass
         private readonly VaultUnlock _unlock = new VaultUnlock(); // PIN or passphrase, with the back-off
         private readonly HashSet<string> _declined = new HashSet<string>(StringComparer.Ordinal); // origins; guarded by _sync
         private readonly Dictionary<string, int> _offers = new Dictionary<string, int>(StringComparer.Ordinal); // origin -> windows shown; guarded by _sync
+        private int _offersTotal; // save windows shown since the last lock, all sites; guarded by _sync
 
         internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
         {
@@ -79,6 +80,7 @@ namespace PlugPass
                 {
                     _declined.Clear();
                     _offers.Clear();
+                    _offersTotal = 0;
                 }
                 _locks++;
                 prompt = _prompt;
@@ -317,10 +319,11 @@ namespace PlugPass
             {
                 // A site the person said "Not now" to, or that already asked MaxOffersPerSite times
                 // since the last lock, gets no more windows: a page can't pop them over and over by
-                // changing the username.
+                // changing the username. MaxOffersPerLock caps all sites together, so rotating
+                // subdomains doesn't get around it.
                 int offers;
                 _offers.TryGetValue(origin, out offers);
-                if (_declined.Contains(origin) || offers >= MaxOffersPerSite)
+                if (_declined.Contains(origin) || offers >= MaxOffersPerSite || _offersTotal >= MaxOffersPerLock)
                 {
                     return Result("declined");
                 }
@@ -343,6 +346,7 @@ namespace PlugPass
                 int offers;
                 _offers.TryGetValue(origin, out offers);
                 _offers[origin] = offers + 1;
+                _offersTotal++;
             }
             SaveAnswer answer = prompt.AskSave(Question(origin, inside, username, knownUpdate));
             if (answer != null && answer.TimedOut)
@@ -407,6 +411,7 @@ namespace PlugPass
 
         // At most this many save windows per site between two locks.
         internal const int MaxOffersPerSite = 3;
+        internal const int MaxOffersPerLock = 10;
 
         // Remembers "Not now" for the whole site (in memory, until the next lock), unless a lock closed
         // the window.
@@ -608,7 +613,7 @@ namespace PlugPass
                 {
                     return Error("NotAllowedError", "Another PlugPass window is still open.");
                 }
-                string host = new Uri(origin).Host;
+                string host = new Uri(origin).IdnHost; // punycode in the PIN window, never a look-alike
                 KeyFile kf = KeyFile.Open(root);
                 byte[] keyId = kf == null ? null : (byte[])kf.KeyId.Clone();
                 string errorName;

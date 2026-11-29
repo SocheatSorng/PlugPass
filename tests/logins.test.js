@@ -659,6 +659,19 @@ function passwordOf(root, username, origin = SAVE_SITE) {
   return session([fill(id, origin, 2)], { root }).replies[0].password;
 }
 
+test("save: at most 10 save windows between locks, all sites together (rotating subdomains)", () => {
+  const root = freshVault();
+  const requests = Array.from({ length: 12 }, (_, i) =>
+    save(`u${i}`, `pw-${i}`, { origin: `https://s${i}.save.example`, seq: 10 + i }),
+  );
+  const r = session(requests, { root }); // nobody answers: each window counts as Not now
+  assert.equal(saveAsks(r.log).length, 10);
+  assert.deepEqual(
+    r.replies.slice(10).map((x) => x.result),
+    ["declined", "declined"],
+  );
+});
+
 test("save: a new login, locked vault: the save window first, then the PIN; then it fills", () => {
   const root = freshVault();
   const r = session([save("dora", "dora-pass-1")], { root, env: answers(["save"]) });
