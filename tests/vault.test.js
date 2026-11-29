@@ -638,6 +638,34 @@ test("a write cut off at any point leaves the old or the new logins, never neith
   }
 });
 
+test("opening a good main file removes the temp file a cut-off save left; a fallback keeps it", () => {
+  // Found in the owner's test: a drive pulled during a save keeps its .tmp, as the clean-up can't
+  // reach a pulled drive.
+  const { root, v } = newVault();
+  assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);
+  const cut = cli(["vault-add", root], [vk(v), "https://b.example", "b", "pw-b"], exe, home, {
+    PLUGPASS_TEST_CUT_WRITE: "temp-written",
+  });
+  assert.equal(cut.code, 99, cut.err);
+  assert.ok(existsSync(tmpPath(root)), "the cut left a temp file");
+  const main = readFileSync(vaultPath(root));
+  const r = open(root, `pin:${PIN}`);
+  assert.deepEqual(usernames(r), ["a"]);
+  assert.ok(!existsSync(tmpPath(root)), "temp file removed");
+  assert.deepEqual(readFileSync(vaultPath(root)), main, "main file untouched");
+
+  // Opened from the backup (main damaged): the temp file may be the last good copy, so it stays.
+  const { root: root2, v: v2 } = newVault();
+  assert.equal(add(root2, v2, "https://a.example", "a", "pw-a").code, 0);
+  const cut2 = cli(["vault-add", root2], [vk(v2), "https://b.example", "b", "pw-b"], exe, home, {
+    PLUGPASS_TEST_CUT_WRITE: "backup-made",
+  });
+  assert.equal(cut2.code, 99, cut2.err);
+  const r2 = open(root2, `pin:${PIN}`);
+  assert.match(r2.err, NOTICE);
+  assert.ok(existsSync(tmpPath(root2)), "temp file kept after a fallback");
+});
+
 test("a damaged main file falls back to the backup, with a notice", () => {
   const { root, v } = newVault();
   assert.equal(add(root, v, "https://a.example", "a", "pw-a").code, 0);

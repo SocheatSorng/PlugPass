@@ -223,7 +223,9 @@ the site, usernames or test passwords in readable form; `spike-logins.bin` is go
 drive's `PlugPass` folder and `%LOCALAPPDATA%\PlugPass` (only `vaults\<id>.seen` is new there). Found: the
 pull in step 7 left `plugpass.ppvault.tmp` (a complete copy of the cut-off save) on the drive, because the
 clean-up delete can't reach a pulled drive. Harmless (the next save replaces it; Open uses it only when the
-main file and the backup both fail, with the rollback check), but it lingers until then.
+main file and the backup both fail, with the rollback check), but it lingered until then. Fixed: opening a
+good main file now deletes a leftover temp file (kept after a fallback, where it may be the last good
+copy); test in `tests/vault.test.js`.
 
 ## Risks
 

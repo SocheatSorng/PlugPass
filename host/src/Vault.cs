@@ -205,7 +205,7 @@ namespace PlugPass
         // complete temp file a cut-off save left; FromBackup is then set. A vault that isn't linked or
         // a newer format never falls back. Then it checks the save counter against what this PC saw
         // (RolledBack) and, when the main file opened, repairs a backup a cut-off wrap change left
-        // behind. Null unless status is Ok. Call while holding KeyLock.
+        // behind and deletes a leftover temp file. Null unless status is Ok. Call while holding KeyLock.
         internal static Vault Open(string root, Func<Vault, VaultStatus> unlock, out VaultStatus status, out int foundVersion)
         {
             Vault vault = OpenFiles(root, unlock, out status, out foundVersion);
@@ -215,6 +215,9 @@ namespace PlugPass
                 if (!vault.FromBackup && !vault.RolledBack)
                 {
                     vault.SyncBackup();
+                    // The main file is good, so a temp file is what's left of a save that was cut off
+                    // (its clean-up couldn't reach a pulled drive): that save reported a failure.
+                    DriveFile.DeleteQuietly(PathFor(root) + ".tmp");
                 }
             }
             return vault;
