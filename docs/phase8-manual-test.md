@@ -85,4 +85,23 @@ Pull the drive out. Sign out and sign in by typing. **Expected:** no PlugPass wi
 
 ## Results
 
-Record date, browser and the outcome of each step here.
+**2026-11-29, Brave, the owner's drive, GitHub** (build of commit 77eab09, installed and checked
+to match `bin\`):
+
+- Step 2: installed; the installed helper and extension were the same files as this build (checked).
+- Step 3 (PlugPass locked): typing the username and password on GitHub went to GitHub's device
+  check page (the login form went away), and PlugPass asked **Save this login for github.com?**
+  (your GitHub username). After **Save** and the PIN, the saved password turned out to differ from
+  the one GitHub had just accepted (the copy on the drive was old), so PlugPass asked separately
+  **Update the saved password for <username> on github.com?**. **Update** rewrote the vault (checked:
+  `plugpass.ppvault` written at 1:57:44 PM, the previous file kept as `plugpass.ppvault.bak`). This
+  covered step 5's locked-vault path for real.
+- Fill with the icon after the update: signed in, no PIN window (still unlocked).
+- Step 3 again, unlocked and the same login: no PlugPass window.
+- Step 4, wrong password: GitHub's error, no PlugPass window.
+- Step 7, drive pulled: no PlugPass window.
+- Not done: step 5 items 3-5 (Enter = Not now, quiet until the PC locks; covered by the automated
+  tests) and the optional step 6 (second account). The owner reported the local harness pages
+  (step 1) together with the rest as working.
+- Seen on the way: Brave's own password manager offered to save at the same time ("No thanks" in
+  Brave's bubble). Not a PlugPass issue; Brave's offer can be turned off in Brave's settings.

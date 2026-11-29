@@ -1,6 +1,6 @@
 # Phase 8 plan: save after login
 
-Status: tasks 1-3 and checkpoint A done (2026-11-29); next: task 4, the owner's test ([phase8-manual-test.md](phase8-manual-test.md)).
+Status: done 2026-11-29 (tasks 1-4 and checkpoint A); waiting for the owner's OK to merge.
 Spec: [spec.md](spec.md) section 3 ("Flow", "Save offer"), phase 8. Builds on phase 6 (fill, account
 list, the long-running helper) and phase 7 (the vault on the drive, the Saved logins window), which
 stay as they are.
@@ -122,6 +122,10 @@ sign-in) and `docs/phase8-manual-test.md`.
 On the local test pages first (save, update, failed login, two-step, decline), then on GitHub: sign in
 by typing with a login that's already saved (expected: no offer), and with your second account if
 you want to see an offer on a real site. I check results read-only, and the results are recorded here.
+
+*Done 2026-11-29:* save, the locked-vault Update, fill after the update, no offer for the same login,
+a wrong password or no drive all worked on GitHub in Brave. Details:
+[phase8-manual-test.md](phase8-manual-test.md#results).
 
 ## Risks
 
