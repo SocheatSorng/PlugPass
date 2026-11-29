@@ -33,10 +33,11 @@ example `Downloads\PlugPass-1.0.0`.
 ## 2. Check what is installed now (read-only)
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\PlugPass\PlugPass.exe" version
+& "$env:LOCALAPPDATA\Programs\PlugPass\PlugPass.exe" version | Out-String
 ```
 
-Expected: `PlugPass 0.3.0`. Leave Brave open, with a tab where PlugPass filled a login before (so the
+Expected: `PlugPass 0.3.0`. (`| Out-String` matters: PlugPass.exe is a windowed app, so without a
+pipe PowerShell shows nothing.) Leave Brave open, with a tab where PlugPass filled a login before (so the
 helper is running).
 
 ## 3. Upgrade while Brave is open
@@ -49,7 +50,7 @@ helper is running).
 4. Check the version (read-only):
 
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\PlugPass\PlugPass.exe" version
+   & "$env:LOCALAPPDATA\Programs\PlugPass\PlugPass.exe" version | Out-String
    ```
 
    Expected: `PlugPass 1.0.0`. *Settings* → *Apps* → *PlugPass* shows version 1.0.0.
@@ -96,3 +97,18 @@ left over (the next start of the installed copy removes it), and that the versio
 Optional clean-up from phase 1 (decision 4): if Google still lists the phase 1 test passkey under
 *Security* → *Passkeys and security keys*, remove it there, then delete
 `%LOCALAPPDATA%\PlugPass\spike-master.bin` yourself. PlugPass doesn't delete it.
+
+## Results
+
+**2026-11-30, the owner's PC, Brave open, the owner's drive:** steps 1 and 3-7 pass: the upgrade
+from 0.3.0 with the browser's helper running, the reload line until the extension was reloaded, the
+sign-in tile update (and Win+L with and without the drive), Google sign-in, fill and save offer,
+and a backup plus restore with "Nothing on the drive was changed.".
+
+Step 2 showed no output: the command lacked `| Out-String` (PlugPass.exe is a windowed app, so
+PowerShell doesn't show its output without a pipe). A mistake in these steps, not in PlugPass;
+fixed above.
+
+Read-only checks afterwards (2026-11-30): `PlugPass.exe version | Out-String` prints
+`PlugPass 1.0.0`; the file version is 1.0.0.0; the Settings > Apps entry shows 1.0.0; the installed
+extension's manifest is 1.0.0; no `PlugPass.old-*.exe` left in the install folder.
