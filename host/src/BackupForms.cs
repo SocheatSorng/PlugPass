@@ -6,8 +6,9 @@ using System.Windows.Forms;
 namespace PlugPass
 {
     // Shown once, right after a backup is written: the recovery code that opens it, to write down.
-    // There is no Copy button and the box can't be copied from (decision 3): the clipboard is
-    // readable by other programs, and a pasted code tends to end up next to the backup.
+    // Copy puts it on the clipboard for 60 seconds, kept out of clipboard history and cloud sync
+    // (ClipboardGuard, as for the vault passphrase; decision 3 as changed by the owner on 2026-11-29).
+    // The box itself can't be copied from, so Copy (which clears itself) is the only way.
     internal sealed class RecoveryCodeForm : Form
     {
         private const int TextWidth = 440;
@@ -41,17 +42,39 @@ namespace PlugPass
             intro.Margin = new Padding(0, 0, 0, 16);
             layout.Controls.Add(intro);
 
+            // The code and Copy side by side, together as wide as the text above.
+            TableLayoutPanel codeRow = new TableLayoutPanel();
+            codeRow.AutoSize = true;
+            codeRow.ColumnCount = 2;
+            codeRow.RowCount = 1;
+            codeRow.Margin = Padding.Empty;
             TextBox box = new TextBox();
             box.Name = "code";
             box.ReadOnly = true;
-            box.ShortcutsEnabled = false; // no Ctrl+C or copy menu (decision 3)
+            box.ShortcutsEnabled = false; // no Ctrl+C or copy menu: Copy (cleared after 60 s) is the way
             box.BackColor = SystemColors.Window;
             box.TextAlign = HorizontalAlignment.Center;
             box.Font = new Font("Consolas", 14f);
             box.Text = RecoveryCode.Format(code);
-            box.Width = TextWidth;
             box.Margin = new Padding(0, 0, 0, 8);
-            layout.Controls.Add(box);
+            Label copied = BackupUi.NewLabel("", TextWidth);
+            copied.Name = "copied";
+            copied.ForeColor = SystemColors.GrayText;
+            string formatted = RecoveryCode.Format(code);
+            Button copy = CreateVaultForm.NewSideButton("Copy", Font, box, delegate
+            {
+                copied.Text = ClipboardGuard.Copy(formatted)
+                    ? "Copied. Paste it into a password manager, not a file next to the backup. PlugPass clears the clipboard in "
+                        + ClipboardGuard.Seconds + " seconds."
+                    : "The clipboard is in use by another program; try again.";
+            });
+            copy.Name = "copy";
+            box.Width = TextWidth - copy.Width - copy.Margin.Left;
+            codeRow.Controls.Add(box, 0, 0);
+            codeRow.Controls.Add(copy, 1, 0);
+            layout.Controls.Add(codeRow);
+            // Keeps its line even when empty, so the window doesn't jump after Copy.
+            layout.Controls.Add(copied);
 
             Label where = BackupUi.NewLabel("Saved in " + Path.GetDirectoryName(file), TextWidth);
             where.ForeColor = SystemColors.GrayText;

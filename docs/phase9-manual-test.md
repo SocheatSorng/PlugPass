@@ -27,7 +27,8 @@ buttons under **Delete**: **Back up...**, **Restore...**, **Import...**.
 1. **Back up...** → choose a folder that is **not** on the PlugPass drive (for example a new folder
    `PlugPass backups` in Documents, or a second USB drive).
 2. Expected: a window "Write down the recovery code" with 25 characters in five groups, the file name
-   `PlugPass-backup-<today>.ppbackup`, no Copy button, and Ctrl+C in the code box does nothing.
+   `PlugPass-backup-<today>.ppbackup`, and a **Copy** button (Ctrl+C in the code box itself does nothing).
+   Don't screenshot or paste the code anywhere but your password manager or paper.
 3. Write the code down with the date, then **I've written it down**. The status line says "Backed up N
    logins to PlugPass-backup-<today>.ppbackup."
 4. **Back up...** again to the same folder: a new code, and the file is `...-2.ppbackup` (the first one

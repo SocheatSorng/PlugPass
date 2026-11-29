@@ -10,7 +10,7 @@ namespace PlugPass
     // The recovery code that opens one backup file: 24 random characters from Crockford's base32
     // alphabet (120 bits) and one check character, shown as five groups of five ("7QK2M-9XDA4-...").
     // Typing is forgiving: case, spaces and dashes are ignored, O reads as 0, I and L as 1. The code is
-    // never written to disk, a log, the clipboard or a command line.
+    // never written to disk, a log or a command line; Copy (RecoveryCodeForm) clears it after 60 s.
     internal static class RecoveryCode
     {
         internal const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

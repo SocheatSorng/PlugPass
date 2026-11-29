@@ -613,7 +613,7 @@ test("a wrong code or a damaged file restores nothing and leaves the drive as it
 });
 
 // Task 4: the windows run the code the tests above drive, with no second copy of the logic.
-test("the windows call Backup, Vault.Merge and CsvImport, and never put the code on the clipboard", () => {
+test("the windows call Backup, Vault.Merge and CsvImport, and copy the code only through ClipboardGuard", () => {
   const src = (name) =>
     readFileSync(fileURLToPath(new URL(`../host/src/${name}`, import.meta.url)), "utf8");
   const saved = src("SavedLoginsForm.cs");
@@ -634,11 +634,13 @@ test("the windows call Backup, Vault.Merge and CsvImport, and never put the code
       "no crypto or parsing in the windows",
     );
   }
-  // Decision 3: no Copy for the recovery code, and its box can't be copied from.
+  // Decision 3 (changed 2026-11-29): Copy for the recovery code goes through ClipboardGuard only
+  // (cleared after 60 s, kept out of clipboard history and cloud sync); the box can't be copied from.
   const codeForm = forms.slice(
     forms.indexOf("class RecoveryCodeForm"),
     forms.indexOf("class RestoreForm"),
   );
-  assert.ok(!/Clipboard|"Copy"/.test(codeForm));
+  assert.ok(codeForm.includes("ClipboardGuard.Copy(formatted)"));
+  assert.ok(!/Clipboard\.|SetText|SetDataObject/.test(codeForm), "no direct clipboard use");
   assert.ok(codeForm.includes("ShortcutsEnabled = false"));
 });

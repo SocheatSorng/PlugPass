@@ -75,7 +75,8 @@ In **Saved logins**:
 - **Back up...** saves `PlugPass-backup-<date>.ppbackup` in a folder you choose (another drive, a cloud
   folder; a folder on the PlugPass drive itself gets a warning). The file is encrypted under a new
   **recovery code** of 25 letters and digits, shown once in five groups: write it down with the file's
-  date. There is no Copy button. Each backup has its own code, and nothing is ever overwritten (a second
+  date, or **Copy** it into a password manager (the clipboard is cleared after 60 seconds and kept
+  out of clipboard history). Don't keep it in a file next to the backup. Each backup has its own code, and nothing is ever overwritten (a second
   backup on the same day is `-2`).
 - **Restore...** reads a backup with its recovery code and adds its logins to the drive. For a login
   saved in both (same site and username) the newer password is kept; nothing on the drive is deleted.

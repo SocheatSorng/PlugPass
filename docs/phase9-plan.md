@@ -37,8 +37,8 @@ the backup is needed. Task 1 proves the backup file format against an independen
 two neighbours; a typo it misses is then just "wrong code"): 25
 characters, shown in five groups of five. Typing is forgiving: case, spaces and dashes are ignored,
 `O` reads as `0`, `I`/`L` as `1`. The check character catches a typo before PBKDF2 runs, so a typo
-says "That code has a typo" instead of "wrong code". The code is never written to disk, the log, the clipboard (no Copy
-button, decision 3) or a command line.
+says "That code has a typo" instead of "wrong code". The code is never written to disk, the log or a command line; it
+reaches the clipboard only through Copy, cleared after 60 seconds (decision 3, as changed).
 
 **`.ppbackup` format version 1** (all integers little-endian, like `plugpass.ppkey`):
 
@@ -207,5 +207,7 @@ Security review (security-auditor agent), all fixed with tests unless noted:
 2. Restore is offered when setting up saved logins on a drive (`CreateVaultForm`), so a new drive
    starts from the backup with a new vault passphrase. Adds to task 2 (the code) and task 4 (the
    window).
-3. No Copy button for the recovery code.
+3. No Copy button for the recovery code. **Changed by the owner 2026-11-29** (during the manual test):
+   Copy, cleared after 60 seconds and kept out of clipboard history and cloud sync, as the vault
+   passphrase has (`ClipboardGuard`).
 4. CSV import keeps the drive's login when the same site and username are already saved.
