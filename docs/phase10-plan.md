@@ -1,7 +1,7 @@
 # Phase 10 plan: release passwords
 
-Status: tasks 1-4 and checkpoint A done 2026-11-29 (security review: 1 must-fix and should-fixes 3-4
-and should-fixes 2-5 fixed with tests; the owner chose the 8-digit rule for all-digit PINs and
+Status: tasks 1-4 and checkpoint A done 2026-11-29 (security review: the must-fix and all four
+should-fixes fixed with tests; the owner chose the 8-digit rule for all-digit PINs and
 dropping webauthn.io from the release). Next: task 5, the owner's test (`docs/phase10-manual-test.md`).
 Spec: [spec.md](spec.md) phase 10 ("Release passwords") and "Success criteria". Builds on phases 6-9
 (fill, the vault, save after login, backup/restore/import), which are done and merged; this phase adds
