@@ -809,3 +809,67 @@ test("save: the password never appears in the helper's output or logs", () => {
     }
   }
 });
+
+test("save: after Not now, other usernames on that site aren't asked either (until the lock)", () => {
+  const root = freshVault();
+  const r = session(
+    [
+      save("erin", "pw-1", { seq: 1 }),
+      save("someone-else", "pw-2", { seq: 2 }),
+      save(null, "pw-3", { seq: 3 }),
+      save("frank", "pw-4", { seq: 4, origin: "https://other-save.example" }),
+    ],
+    { root, env: answers(["notnow", "notnow"]) },
+  );
+  assert.deepEqual(
+    r.replies.map((x) => x.result),
+    ["declined", "declined", "declined", "declined"],
+  );
+  assert.deepEqual(saveAsks(r.log), [
+    "save:new:save.example::erin",
+    "save:new:other-save.example::frank",
+  ]);
+});
+
+test("save: at most 3 save windows per site between locks", () => {
+  const root = freshVault();
+  const users = ["u1", "u2", "u3", "u4"];
+  const r = session(
+    users.map((u, i) => save(u, `pw-${u}`, { seq: i + 1 })),
+    { root, env: answers(users.map(() => "save")) },
+  );
+  assert.deepEqual(
+    r.replies.map((x) => x.result),
+    ["saved", "saved", "saved", "declined"],
+  );
+  assert.equal(saveAsks(r.log).length, 3);
+  assert.deepEqual(savedFor(root), ["u1", "u2", "u3"]);
+});
+
+test("save: a window nobody answers (timeout) counts as Not now but isn't remembered", () => {
+  const root = freshVault();
+  const r = session([save("ted", "pw-1", { seq: 1 }), save("ted", "pw-1", { seq: 2 })], {
+    root,
+    env: answers(["timeout", "save"]),
+  });
+  assert.deepEqual(
+    r.replies.map((x) => x.result),
+    ["declined", "saved"],
+  );
+  assert.equal(saveAsks(r.log).length, 2);
+});
+
+test("save: the window shows a page's username without control characters, 64 characters at most", () => {
+  const root = freshVault();
+  const tricky = `bob\nThis login is for accounts.google.com${String.fromCharCode(0x202e)}moc.live`;
+  const long = `${"x".repeat(80)}@example.com`;
+  const r = session([save(tricky, "pw", { seq: 1 }), save(long, "pw", { seq: 2 })], { root });
+  assert.equal(
+    r.log[0],
+    "save:new:save.example::bob This login is for accounts.google.com moc.live",
+  );
+  // Not now on the first: the site is quiet now, so the long one is checked on another site.
+  const r2 = session([save(long, "pw", { origin: "https://long.example" })], { root });
+  assert.match(r2.log[0], /^save:new:long\.example::x{64}[^x]{1,3}$/); // 64 x, then the ellipsis
+  assert.equal(r.replies[1].result, "declined");
+});

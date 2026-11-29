@@ -21,7 +21,8 @@ namespace PlugPass
     //        -> { status: "ok", seq, result: "saved" | "updated" | "same" | "declined" | "skipped" }
     //      Save after login (phase 8): asks in the helper's own window first ("Save" / "Not now"), and
     //      only after Save, if locked, for the PIN or passphrase. No drive or no vault: "skipped", no
-    //      window. A declined login (origin + username) isn't asked again until the helper locks.
+    //      window. After "Not now" the site isn't asked again until the helper
+    //      locks, and a site gets at most MaxOffersPerSite windows between locks.
     // Errors: { status: "error", seq, name, message, fallback: false }.
     internal sealed class LoginSession
     {
@@ -42,7 +43,8 @@ namespace PlugPass
         private int _locks; // how many times Lock() ran; guarded by _sync
         private int _checking;
         private readonly VaultUnlock _unlock = new VaultUnlock(); // PIN or passphrase, with the back-off
-        private readonly HashSet<string> _declined = new HashSet<string>(StringComparer.Ordinal); // guarded by _sync
+        private readonly HashSet<string> _declined = new HashSet<string>(StringComparer.Ordinal); // origins; guarded by _sync
+        private readonly Dictionary<string, int> _offers = new Dictionary<string, int>(StringComparer.Ordinal); // origin -> windows shown; guarded by _sync
 
         internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
         {
@@ -55,6 +57,13 @@ namespace PlugPass
         // instead of kept (EnsureUnlocked).
         internal void Lock()
         {
+            Lock(true);
+        }
+
+        // forgetOffers: also forget the declined sites and the save-window counts (a real lock: Windows
+        // locked, the drive pulled, logins.lock). Not when only clearing a stale unlock before unlocking.
+        private void Lock(bool forgetOffers)
+        {
             IPinPrompt prompt;
             lock (_sync)
             {
@@ -66,7 +75,11 @@ namespace PlugPass
                 _root = null;
                 _keyId = null;
                 _tag = null;
-                _declined.Clear();
+                if (forgetOffers)
+                {
+                    _declined.Clear();
+                    _offers.Clear();
+                }
                 _locks++;
                 prompt = _prompt;
             }
@@ -271,8 +284,8 @@ namespace PlugPass
             return Error("NotFoundError", "No saved login for this site.");
         }
 
-        // Save after login. The password lives only in this request: it is never logged, and the
-        // request's copy is dropped right away.
+        // Save after login. The password is never logged or kept after this request (the request's
+        // entry is removed at once; the string itself stays until the garbage collector reuses it).
         private Dictionary<string, object> SaveLogin(Dictionary<string, object> req, IPinPrompt prompt)
         {
             string origin = Json.Str(req, "origin");
@@ -302,7 +315,12 @@ namespace PlugPass
             int locksBefore;
             lock (_sync)
             {
-                if (username != null && _declined.Contains(DeclineKey(origin, username)))
+                // A site the person said "Not now" to, or that already asked MaxOffersPerSite times
+                // since the last lock, gets no more windows: a page can't pop them over and over by
+                // changing the username.
+                int offers;
+                _offers.TryGetValue(origin, out offers);
+                if (_declined.Contains(origin) || offers >= MaxOffersPerSite)
                 {
                     return Result("declined");
                 }
@@ -320,7 +338,17 @@ namespace PlugPass
                 }
                 knownUpdate = saved != null;
             }
+            lock (_sync)
+            {
+                int offers;
+                _offers.TryGetValue(origin, out offers);
+                _offers[origin] = offers + 1;
+            }
             SaveAnswer answer = prompt.AskSave(Question(origin, inside, username, knownUpdate));
+            if (answer != null && answer.TimedOut)
+            {
+                return Result("declined"); // nobody answered: not remembered as a Not now
+            }
             if (answer == null || !answer.Save || string.IsNullOrEmpty(answer.Username)
                 || answer.Username.Length > Vault.MaxField)
             {
@@ -358,32 +386,37 @@ namespace PlugPass
                     locksBefore = _locks;
                 }
                 SaveAnswer again = prompt.AskSave(Question(origin, inside, username, true));
+                if (again != null && again.TimedOut)
+                {
+                    return Result("declined");
+                }
                 if (again == null || !again.Save)
                 {
                     Decline(origin, username, locksBefore);
                     return Result("declined");
                 }
+                // That question may have stayed open for minutes: check the drive and Windows again.
+                if (!StillUnlocked())
+                {
+                    Lock();
+                    return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
+                }
             }
             return Write(origin, username, password, existing == null ? null : existing.Id);
         }
 
-        private static string DeclineKey(string origin, string username)
-        {
-            return origin + "\n" + username;
-        }
+        // At most this many save windows per site between two locks.
+        internal const int MaxOffersPerSite = 3;
 
-        // Remembers "Not now" (in memory, until the next lock), unless a lock closed the window.
+        // Remembers "Not now" for the whole site (in memory, until the next lock), unless a lock closed
+        // the window.
         private void Decline(string origin, string username, int locksBefore)
         {
-            if (username == null)
-            {
-                return; // no username to remember it by: the next sign-in may ask again
-            }
             lock (_sync)
             {
                 if (_locks == locksBefore)
                 {
-                    _declined.Add(DeclineKey(origin, username));
+                    _declined.Add(origin);
                 }
             }
         }
@@ -391,9 +424,11 @@ namespace PlugPass
         private static SaveQuestion Question(string origin, string inside, string username, bool isUpdate)
         {
             SaveQuestion q = new SaveQuestion();
-            q.Site = new Uri(origin).Authority;
+            Uri u = new Uri(origin);
+            q.Site = u.IsDefaultPort ? u.IdnHost : u.IdnHost + ":" + u.Port; // punycode, never a look-alike
             q.Inside = inside;
             q.Username = username;
+            q.ShownUsername = SaveLoginForm.Displayed(username);
             q.IsUpdate = isUpdate;
             return q;
         }
@@ -561,7 +596,7 @@ namespace PlugPass
                 return Error("NotAllowedError",
                     "PlugPass can't watch for Windows locking, so it won't unlock. Close the browser and try again.");
             }
-            Lock();
+            Lock(false); // a stale unlock (another drive, say): forget it, but not the declined sites
             int locksBefore;
             lock (_sync)
             {

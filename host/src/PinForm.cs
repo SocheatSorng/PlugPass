@@ -402,12 +402,13 @@ namespace PlugPass
         }
 
         // PLUGPASS_TEST_SAVE holds the answers to the save window, in order, separated by '|': "save"
-        // clicks Save (or Update), anything else Not now; none left: Not now.
+        // clicks Save (or Update), "timeout" lets the window time out, anything else Not now; none left:
+        // Not now.
         // PLUGPASS_TEST_SAVE_USERNAME is what the person types when the page had no username.
         public SaveAnswer AskSave(SaveQuestion q)
         {
             Console.Error.WriteLine("save:" + (q.IsUpdate ? "update" : "new") + ":" + q.Site + ":"
-                + (q.Inside ?? "") + ":" + (q.Username ?? ""));
+                + (q.Inside ?? "") + ":" + (q.ShownUsername ?? ""));
             if (_saves == null)
             {
                 string all = Environment.GetEnvironmentVariable("PLUGPASS_TEST_SAVE");
@@ -415,6 +416,7 @@ namespace PlugPass
             }
             SaveAnswer a = new SaveAnswer();
             a.Save = _nextSave < _saves.Length && _saves[_nextSave] == "save";
+            a.TimedOut = _nextSave < _saves.Length && _saves[_nextSave] == "timeout";
             _nextSave++;
             string typed = Environment.GetEnvironmentVariable("PLUGPASS_TEST_SAVE_USERNAME");
             a.Username = !a.Save ? null : (string.IsNullOrEmpty(q.Username) ? typed : q.Username);

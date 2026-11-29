@@ -1,6 +1,6 @@
 # Phase 8 plan: save after login
 
-Status: planned, decisions made 2026-11-29 (below); next: task 1.
+Status: tasks 1-3 and checkpoint A done (2026-11-29); next: task 4, the owner's test ([phase8-manual-test.md](phase8-manual-test.md)).
 Spec: [spec.md](spec.md) section 3 ("Flow", "Save offer"), phase 8. Builds on phase 6 (fill, account
 list, the long-running helper) and phase 7 (the vault on the drive, the Saved logins window), which
 stay as they are.
@@ -13,7 +13,8 @@ After you sign in to a site by typing, PlugPass offers to keep the login on your
 - **Changed password:** "Update the saved password for <username> on github.com?".
 - **Same as saved:** nothing is asked.
 - **Several accounts per site:** a new username is a new login; the fill list already offers them all.
-- **Declined:** nothing is kept anywhere, and PlugPass doesn't ask again for that login this session.
+- **Declined:** nothing is kept anywhere, and PlugPass doesn't ask again for that site this session
+  (per login in the decision; per site after the checkpoint A review, so a page can't get around it).
 
 No new extension permissions: the logins content script already runs on `https://*/*` in every frame.
 
@@ -131,6 +132,10 @@ you want to see an offer on a real site. I check results read-only, and the resu
 | The password lingers in memory | Med | Pending only up to 30 s, cleared after the offer, on tab close and lock; never in `chrome.storage` or on disk unless saved |
 | Sites that sign in without a form or navigation aren't caught | Low | Test pages for single-page logins; a missed offer only means adding the login in the Saved logins window |
 | A wrong password overwrites a good one via "Update" | Med | Update asks separately and names the username; the vault's `.bak` keeps the previous save |
+| A page pops save windows over and over (new username each time) | Med | Checkpoint A review: after "Not now" the whole site is quiet until the helper locks, and a site gets at most 3 windows between locks (`LoginSession.MaxOffersPerSite`) |
+| A failed sign-in, then leaving for another site within 30 s, is offered | Low | Accepted: the offer names the site and the username, and "Not now" is the default. Checking the new page's origin would break sign-ins that end on another site |
+| Script on the site itself (XSS) guesses a password and watches whether a window opens ("same") | Low | Accepted: one guess per real click, and such script could read a filled password anyway |
+| Script on the site itself offers "Update" with its own password | Low | Accepted, as in every password manager: Update is a separate, non-default click, and `.bak` keeps the previous save |
 
 ## Decisions for the owner
 

@@ -426,3 +426,14 @@ test("save: the service worker never puts logins in chrome.storage", () => {
     assert.doesNotMatch(src, /chrome\.storage|localStorage|indexedDB/, file);
   }
 });
+
+test("save: another site's frame in the same tab can't cancel a pending sign-in", async () => {
+  const { broker, asked } = setup();
+  await broker.handleContent(attempt("gina", "real-pw"), doc());
+  await broker.handleContent(attempt("ad", "ad-pw"), doc("https://ads.example", { frame: 4 }));
+  await broker.pageLoaded(7);
+  assert.deepEqual(
+    saves(asked).map((r) => [r.origin, r.username]),
+    [[SITE, "gina"]],
+  );
+});

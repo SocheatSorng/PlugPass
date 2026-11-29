@@ -47,7 +47,9 @@ namespace PlugPass
                 {
                     return 1;
                 }
-                Send(output, HandleOne(body, prompt, args, logins));
+                Dictionary<string, object> reply = HandleOne(body, prompt, args, logins);
+                Array.Clear(body, 0, body.Length); // the request may hold a password (logins.save)
+                Send(output, reply);
             }
         }
 

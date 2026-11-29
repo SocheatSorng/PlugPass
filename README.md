@@ -54,6 +54,13 @@ PlugPass → pick the drive → **Saved logins...**.
 - **Filling:** on a site's login form, click the PlugPass icon in the field and pick the account.
   PlugPass fills only the exact site the login was saved for (`https://github.com`, not
   `https://www.github.com`).
+- **Saving after sign-in:** when you sign in to a site by typing (and the login form goes away, so
+  the sign-in worked), PlugPass asks in its own window: **Save this login for github.com?** or, if
+  the password changed, **Update the saved password for ... ?**. Nothing is asked when the login is
+  already saved as typed, after a wrong password, or on sign-up and change-password forms. **Not now**
+  (the default button) keeps nothing, and PlugPass doesn't ask again on that site until it locks
+  (drive pulled, PC locked) or the browser closes. If the saved logins are locked, PlugPass asks for
+  your PIN or passphrase only after you click **Save**.
 
 The logins are kept encrypted on the drive (`PlugPass\plugpass.ppvault`, with a backup copy next to
 it). On the PC that set up the drive, your PIN opens them. On another PC with PlugPass installed, or if

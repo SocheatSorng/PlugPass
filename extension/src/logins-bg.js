@@ -248,7 +248,13 @@ export function createLoginBroker({
     if (!origin.startsWith("https://") || !validField(msg.username) || !validField(msg.password)) {
       return { ok: false };
     }
-    dropAttempt(tabId); // a new attempt replaces the last one
+    // A new attempt replaces the last one, but another site's frame in the same tab (an ad, a widget)
+    // can't cancel a pending sign-in.
+    const pending = liveAttempt(tabId);
+    if (pending && pending.frameId !== sender.frameId && pending.origin !== origin) {
+      return { ok: false };
+    }
+    dropAttempt(tabId);
     if (msg.password === null) {
       if (msg.username === null) {
         return { ok: false };

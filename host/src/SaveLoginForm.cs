@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -10,6 +11,7 @@ namespace PlugPass
         internal string Site;      // "github.com"
         internal string Inside;    // the address bar's site when the login was in a frame; null otherwise
         internal string Username;  // null or empty: the page had none, and the person may type one
+        internal string ShownUsername; // Username as shown (Displayed()): no control characters, 64 at most
         internal bool IsUpdate;    // a login with this username is saved with another password
     }
 
@@ -17,6 +19,7 @@ namespace PlugPass
     {
         internal bool Save;        // false: "Not now"
         internal string Username;  // the username to save (typed when the page had none)
+        internal bool TimedOut;    // nobody answered: counts as Not now, but isn't remembered as one
     }
 
     // "Save this login for github.com?" / "Update the saved password for <username> on github.com?",
@@ -24,7 +27,12 @@ namespace PlugPass
     // an Enter meant for the page never saves. The password is never shown.
     internal sealed class SaveLoginForm : Form
     {
-        private const int Width_ = 380;
+        internal const int TimeoutMs = 90 * 1000; // an unanswered window would block the helper
+        internal const int ArmMs = 700; // Save stays disabled this long, so a click meant for the page can't land on it
+        internal const int MaxShown = 64;
+        private bool _armed;
+        private bool _timedOut;
+        private const int Width_ = 420; // the text column, as in PinForm and PassphraseForm
         private readonly TextBox _username; // only when the page had no username
         private readonly Button _save;
         private bool _accepted;
@@ -52,41 +60,61 @@ namespace PlugPass
             layout.Dock = DockStyle.Fill;
             layout.Margin = Padding.Empty;
 
-            Label title = new Label();
-            title.AutoSize = true;
-            title.MaximumSize = new Size(Width_, 0);
+            Label title = Note(TitleFor(q), Width_, 12);
             title.Font = new Font("Segoe UI Semibold", 11f);
-            title.Text = TitleFor(q);
-            title.Margin = new Padding(0, 0, 0, 8);
             layout.Controls.Add(title);
 
             if (!string.IsNullOrEmpty(q.Inside))
             {
-                layout.Controls.Add(Note("This login form is inside " + q.Inside + "."));
+                layout.Controls.Add(Note("This login form is inside " + q.Inside + ".", Width_, 8));
             }
+
+            // "Username:" and its value (or the box to type one) side by side, so a long email wraps
+            // in its own column instead of under the label.
+            TableLayoutPanel user = new TableLayoutPanel();
+            user.AutoSize = true;
+            user.ColumnCount = 2;
+            user.RowCount = 1;
+            user.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            user.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            user.Margin = new Padding(0, 0, 0, 8);
+            Label userLabel = new Label();
+            userLabel.AutoSize = true;
+            userLabel.UseMnemonic = false;
+            userLabel.Text = "Username:";
+            userLabel.Font = Font; // measured below, before it has a parent to inherit the font from
+            userLabel.Margin = new Padding(0, 0, 4, 0); // + the label's own text padding: about 8 px
+            int valueWidth = Width_ - userLabel.GetPreferredSize(Size.Empty).Width - 4;
+            user.Controls.Add(userLabel, 0, 0);
 
             bool hasUsername = !string.IsNullOrEmpty(q.Username);
             if (hasUsername)
             {
-                layout.Controls.Add(Note("Username: " + q.Username));
+                userLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                user.Controls.Add(Note(q.ShownUsername ?? Displayed(q.Username), valueWidth, 0), 1, 0);
             }
             else
             {
-                Label label = new Label();
-                label.AutoSize = true;
-                label.Text = "Username for this login:";
-                label.Margin = new Padding(0, 4, 0, 4);
-                layout.Controls.Add(label);
+                userLabel.Anchor = AnchorStyles.Left; // centred on the text box
                 _username = new TextBox();
-                _username.Width = Width_;
+                _username.Width = valueWidth;
                 _username.MaxLength = 1024;
-                _username.Margin = new Padding(0, 0, 0, 4);
-                _username.TextChanged += delegate { _save.Enabled = _username.Text.Trim().Length > 0; };
-                layout.Controls.Add(_username);
+                _username.Margin = Padding.Empty;
+                _username.TextChanged += delegate { _save.Enabled = CanSave(); };
+                user.Controls.Add(_username, 1, 0);
             }
-            layout.Controls.Add(Note(q.IsUpdate
+            layout.Controls.Add(user);
+
+            Label hint = Note(q.IsUpdate
                 ? "The new password replaces the saved one on your PlugPass drive."
-                : "PlugPass keeps it on your drive, encrypted. The password isn't shown here."));
+                : "PlugPass keeps it on your drive, encrypted. The password isn't shown here.", Width_, 0);
+            if (!SystemInformation.HighContrast)
+            {
+                // Muted, but darker than GrayText so it doesn't read as disabled (about 5.5:1 here).
+                hint.ForeColor = Color.FromArgb(96, 96, 96);
+            }
+            hint.Margin = new Padding(0, 4, 0, 0);
+            layout.Controls.Add(hint);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.AutoSize = true;
@@ -104,7 +132,7 @@ namespace PlugPass
             _save.AutoSize = true;
             _save.MinimumSize = new Size(88, 28);
             _save.Margin = new Padding(8, 0, 0, 0);
-            _save.Enabled = hasUsername;
+            _save.Enabled = false; // enabled ArmMs after the window shows (CanSave)
             _save.Click += delegate { _accepted = true; Close(); };
             PinForm.SameWidth(_save, notNow);
             buttons.Controls.Add(notNow);
@@ -115,8 +143,17 @@ namespace PlugPass
             // Not now is the default: Enter and Esc both decline. Save needs a click (or Tab + Space).
             AcceptButton = notNow;
             CancelButton = notNow;
+            Timer arm = new Timer();
+            arm.Interval = ArmMs;
+            arm.Tick += delegate { arm.Stop(); _armed = true; _save.Enabled = CanSave(); };
+            Timer timeout = new Timer();
+            timeout.Interval = TimeoutMs;
+            timeout.Tick += delegate { timeout.Stop(); _timedOut = true; Close(); };
+            FormClosed += delegate { arm.Dispose(); timeout.Dispose(); };
             Shown += delegate
             {
+                arm.Start();
+                timeout.Start();
                 Activate();
                 if (_username != null)
                 {
@@ -133,19 +170,44 @@ namespace PlugPass
         {
             if (q.IsUpdate)
             {
-                return "Update the saved password for " + q.Username + " on " + q.Site + "?";
+                return "Update the saved password for " + (q.ShownUsername ?? Displayed(q.Username)) + " on " + q.Site + "?";
             }
             return "Save this login for " + q.Site + "?";
         }
 
-        private static Label Note(string text)
+        private static Label Note(string text, int width, int bottom)
         {
             Label l = new Label();
             l.AutoSize = true;
-            l.MaximumSize = new Size(Width_, 0);
+            l.UseMnemonic = false; // an & in a page's username is shown as it is
+            l.MaximumSize = new Size(width, 0);
             l.Text = text;
-            l.Margin = new Padding(0, 0, 0, 4);
+            l.Margin = new Padding(0, 0, 0, bottom);
             return l;
+        }
+
+        private bool CanSave()
+        {
+            return _armed && (_username == null ? !string.IsNullOrEmpty(_pageUsername) : _username.Text.Trim().Length > 0);
+        }
+
+        // A page-chosen text as it may be shown: control and text-direction characters become spaces
+        // (no fake second line, no reversed text), and at most MaxShown characters.
+        internal static string Displayed(string s)
+        {
+            if (s == null)
+            {
+                return null;
+            }
+            StringBuilder b = new StringBuilder(Math.Min(s.Length, MaxShown + 1));
+            foreach (char c in s)
+            {
+                bool hide = char.IsControl(c) || (c >= '\u200B' && c <= '\u200F') || (c >= '\u202A' && c <= '\u202E')
+                    || (c >= '\u2066' && c <= '\u2069') || c == '\uFEFF';
+                b.Append(hide ? ' ' : c);
+            }
+            string t = b.ToString();
+            return t.Length > MaxShown ? t.Substring(0, MaxShown) + "\u2026" : t;
         }
 
         internal SaveAnswer Answer
@@ -154,6 +216,7 @@ namespace PlugPass
             {
                 SaveAnswer a = new SaveAnswer();
                 a.Save = _accepted;
+                a.TimedOut = _timedOut;
                 a.Username = _accepted ? (_username != null ? _username.Text.Trim() : _pageUsername) : null;
                 return a;
             }
