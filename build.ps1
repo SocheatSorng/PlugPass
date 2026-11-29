@@ -18,15 +18,6 @@ $resources = @('common-passwords.txt', 'eff-short-words.txt') |
 $refs = '/r:System.dll', '/r:System.Core.dll', '/r:System.Security.dll',
         '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll'
 
-foreach ($variant in @(@{ Dir = 'bin'; Define = $null }, @{ Dir = 'bin\test'; Define = '/define:TESTHOOKS' })) {
-    $out = Join-Path $root $variant.Dir
-    New-Item -ItemType Directory -Force $out | Out-Null
-    $cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', "/out:$out\PlugPass.exe") + $refs + $resources
-    if ($variant.Define) { $cscArgs += $variant.Define }
-    & $csc @cscArgs $sources
-    if ($LASTEXITCODE -ne 0) { throw "Build failed ($($variant.Dir))." }
-    Write-Host "Built $out\PlugPass.exe"
-}
 
 # Windows sign-in tile (C++, needs Visual Studio 2022 Build Tools with the C++ workload).
 #   bin\PlugPassCredProv.dll        the real tile
@@ -55,6 +46,24 @@ cmd /c "call `"$vcvars`" >nul 2>&1 && cl $cflags /Fo`"$harnessObj\\`" `"$cp\harn
     Where-Object { $_ -notmatch '^harness\.cpp$' }
 if ($LASTEXITCODE -ne 0) { throw 'Harness build failed.' }
 Write-Host "Built $harness"
+
+# Helper app (after the tile: each build carries the hash of its own tile DLL).
+foreach ($variant in @(@{ Dir = 'bin'; Define = $null }, @{ Dir = 'bin\test'; Define = '/define:TESTHOOKS' })) {
+    $out = Join-Path $root $variant.Dir
+    New-Item -ItemType Directory -Force $out | Out-Null
+    # The SHA-256 of the sign-in tile built next to it: install-tile copies only that DLL into
+    # Program Files (a DLL swapped in the per-user folder never reaches the sign-in screen).
+    New-Item -ItemType Directory -Force (Join-Path $root 'obj') | Out-Null
+    $tileHash = Join-Path $root ('obj\tile-' + ($variant.Dir -replace '\\', '-') + '.sha256')
+    $hash = (Get-FileHash (Join-Path $out 'PlugPassCredProv.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText($tileHash, $hash)
+    $cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', "/out:$out\PlugPass.exe") + $refs + $resources
+    $cscArgs += "/resource:$tileHash,PlugPass.tile.sha256"
+    if ($variant.Define) { $cscArgs += $variant.Define }
+    & $csc @cscArgs $sources
+    if ($LASTEXITCODE -ne 0) { throw "Build failed ($($variant.Dir))." }
+    Write-Host "Built $out\PlugPass.exe"
+}
 
 $ext = Join-Path $root 'bin\extension'
 if (Test-Path $ext) { Remove-Item -Recurse -Force $ext }

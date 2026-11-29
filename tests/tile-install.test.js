@@ -3,9 +3,17 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const exe = fileURLToPath(new URL("../bin/test/PlugPass.exe", import.meta.url));
@@ -48,13 +56,58 @@ test("install-tile again (update) works", () => {
   assert.ok(existsSync(dll));
 });
 
-test("tile-status: current after install-tile, older once another build installed it", () => {
+// A stand-in for another PlugPass build's admin-owned copy: an exe with that file version (or none,
+// as 0.3.0 had).
+function fakeAdminExe(fileVersion) {
+  const dir = join(out, "fake-exe");
+  mkdirSync(dir, { recursive: true });
+  const src = join(dir, "Fake.cs");
+  writeFileSync(
+    src,
+    (fileVersion ? `[assembly: System.Reflection.AssemblyFileVersion("${fileVersion}")]\n` : "") +
+      "static class P { static void Main() {} }\n",
+  );
+  const csc = join(process.env.WINDIR, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+  const exeOut = join(dir, `fake-${fileVersion || "none"}.exe`);
+  const r = spawnSync(csc, ["/nologo", `/out:${exeOut}`, src]);
+  assert.equal(r.status, 0, r.stdout.toString());
+  copyFileSync(exeOut, join(home, "ProgramFiles", "PlugPass", "PlugPass.exe"));
+}
+
+test("tile-status: older only when the installed tile's version is lower (no downgrades)", () => {
   assert.equal(run(["tile-status"]).out.trim(), "current");
-  // A different build's admin-owned copy, as after upgrading the per-user install.
-  copyFileSync(realExe, join(home, "ProgramFiles", "PlugPass", "PlugPass.exe"));
+  fakeAdminExe(null); // 0.3.0 had no file version
   assert.equal(run(["tile-status"]).out.trim(), "older");
+  fakeAdminExe("0.3.0.0");
+  assert.equal(run(["tile-status"]).out.trim(), "older");
+  fakeAdminExe("9.0.0.0");
+  assert.equal(run(["tile-status"]).out.trim(), "current", "a newer tile is never offered");
   assert.equal(run(["install-tile"]).code, 0);
   assert.equal(run(["tile-status"]).out.trim(), "current");
+});
+
+test("install-tile refuses a DLL that isn't the one this build came with", () => {
+  // A program running as the user swapped the DLL in the per-user folder: it must never reach
+  // Program Files (the sign-in screen loads it as SYSTEM).
+  const src = join(out, "swapped");
+  mkdirSync(src, { recursive: true });
+  copyFileSync(exe, join(src, "PlugPass.exe"));
+  const bytes = readFileSync(join(dirname(exe), "PlugPassCredProv.dll"));
+  bytes[bytes.length - 1] ^= 1;
+  writeFileSync(join(src, "PlugPassCredProv.dll"), bytes);
+  const fresh = join(out, "home-swapped");
+  mkdirSync(fresh, { recursive: true });
+  const r = spawnSync(join(src, "PlugPass.exe"), ["install-tile"], {
+    env: { ...process.env, PLUGPASS_HOME: fresh },
+    input: "",
+  });
+  assert.equal(r.status, 6, r.stderr.toString());
+  assert.match(r.stderr.toString(), /isn't the one this PlugPass came with/);
+  assert.equal(existsSync(join(fresh, "ProgramFiles", "PlugPass", "PlugPassCredProv.dll")), false);
+  const reg = existsSync(join(fresh, "registry-machine.json"))
+    ? JSON.parse(readFileSync(join(fresh, "registry-machine.json"), "utf8"))
+    : {};
+  assert.equal(reg[PROVIDER_KEY], undefined, "not registered");
 });
 
 test("install-tile updates while the sign-in screen has the DLL loaded", async () => {

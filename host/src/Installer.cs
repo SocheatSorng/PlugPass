@@ -5,6 +5,9 @@ using System.IO;
 using System.Reflection;
 using Microsoft.Win32;
 
+// The file version the setup window compares to tell an older sign-in tile (TileInstaller.IsOlder).
+[assembly: AssemblyFileVersion(PlugPass.Program.Version + ".0")]
+
 namespace PlugPass
 {
     // Per-user install, no administrator rights:
@@ -471,11 +474,77 @@ namespace PlugPass
             }
         }
 
-        // The installed tile came with another PlugPass build (its admin-owned copy differs from this
-        // one): after an upgrade the setup window offers to update it. It keeps working meanwhile.
+        // The installed tile came with an older PlugPass (its admin-owned copy's file version is lower
+        // than this one, or it has none, as 0.3.0): after an upgrade the setup window offers to update
+        // it. A newer or same-version tile is never offered (no downgrades). It keeps working meanwhile.
         internal static bool IsOlder
         {
-            get { return IsInstalled && MatchingAdminExe() == null; }
+            get
+            {
+                if (!IsInstalled)
+                {
+                    return false;
+                }
+                Version admin = AdminVersion();
+                return admin == null || admin < new Version(Program.Version + ".0");
+            }
+        }
+
+        private static Version AdminVersion()
+        {
+            try
+            {
+                if (!File.Exists(AdminExe))
+                {
+                    return null;
+                }
+                Version v;
+                return Version.TryParse(FileVersionInfo.GetVersionInfo(AdminExe).FileVersion ?? "", out v) ? v : null;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        // The tile's bytes, read once from next to this exe and checked against the SHA-256 that
+        // build.ps1 embedded in this exe: a DLL another program swapped into the per-user folder
+        // never reaches the sign-in screen (which loads it as SYSTEM).
+        private static byte[] VerifiedTile(string source)
+        {
+            string dir = Path.GetDirectoryName(source);
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("The folder with " + DllName + " is a link; refusing to install it.");
+            }
+            string expected = null;
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("PlugPass.tile.sha256"))
+            {
+                if (s != null)
+                {
+                    using (StreamReader r = new StreamReader(s))
+                    {
+                        expected = r.ReadToEnd().Trim().ToLowerInvariant();
+                    }
+                }
+            }
+            byte[] dll = File.ReadAllBytes(source);
+            string actual;
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            {
+                actual = BitConverter.ToString(sha.ComputeHash(dll)).Replace("-", "").ToLowerInvariant();
+            }
+            if (string.IsNullOrEmpty(expected) || !Bytes.FixedTimeEquals(
+                System.Text.Encoding.ASCII.GetBytes(expected), System.Text.Encoding.ASCII.GetBytes(actual)))
+            {
+                throw new IOException(DllName + " next to PlugPass.exe isn't the one this PlugPass came with. "
+                    + "Install PlugPass again from its zip, then try again.");
+            }
+            return dll;
         }
 
         // Copies the tile next to the running exe into Program Files and registers it.
@@ -487,6 +556,7 @@ namespace PlugPass
             {
                 throw new IOException(DllName + " wasn't found next to PlugPass.exe.");
             }
+            byte[] tile = VerifiedTile(source); // before anything in Program Files changes
             Directory.CreateDirectory(Dir);
             if ((File.GetAttributes(Dir) & FileAttributes.ReparsePoint) != 0)
             {
@@ -512,7 +582,7 @@ namespace PlugPass
                 {
                     File.Move(Dll, Path.Combine(Dir, "PlugPassCredProv.old-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".dll"));
                 }
-                File.Copy(source, Dll);
+                File.WriteAllBytes(Dll, tile); // the bytes checked, never the path again
             }
             // An admin-owned copy of the app: the setup window elevates this one from now on, never the
             // per-user copy that a program running as the user could have replaced.
@@ -529,7 +599,7 @@ namespace PlugPass
                         File.Move(AdminExe, Path.Combine(Dir, "PlugPass.old-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".exe"));
                     }
                 }
-                File.Copy(Installer.CurrentExe, AdminExe);
+                File.WriteAllBytes(AdminExe, File.ReadAllBytes(Installer.CurrentExe));
             }
             reg.SetDefault(ClsidKey, "PlugPass");
             Dictionary<string, object> server = new Dictionary<string, object>();
