@@ -72,6 +72,10 @@ Start menu → **PlugPass**. Pick your USB flash drive, choose a PIN and click *
   drive still open with their passphrase.
 - **Change PIN...** changes it (you need the current PIN).
 - The drive's key works only on the PC where you set it up: a copy of the drive is useless elsewhere.
+- Keep the drive apart from the PC, for example on your keyring rather than in the laptop bag. The
+  8-try limit protects against someone with only the drive. Someone who has the drive and can use
+  your Windows account on that PC (with Windows sign-in turned on, the drive alone signs them in) can
+  try PINs without that limit, so a long PIN with letters is what protects your saved logins then.
 
 ## 4. Google sign-in
 
