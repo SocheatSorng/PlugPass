@@ -1,6 +1,6 @@
 # Phase 7 plan: the vault on the drive
 
-Status: built and reviewed (owner's OK 2026-11-28). Done: tasks 1-6 and checkpoints A and B; next: task 7, the owner's test with [phase7-manual-test.md](phase7-manual-test.md).
+Status: built and reviewed (owner's OK 2026-11-28). Done: tasks 1-7 and checkpoints A and B ([phase7-manual-test.md](phase7-manual-test.md) passed 2026-11-29, step 5 skipped); next: merge to main on the owner's OK.
 Spec: [spec.md](spec.md) section 3 ("Vault on the drive", "Managing logins"), phase 7. Builds on
 phase 6 ([phase6-plan.md](phase6-plan.md)), whose fill, account list, session and lock handling stay
 as they are; only where the logins come from changes.
@@ -204,6 +204,26 @@ On your real drive and normal browser profile, after reinstalling:
 8. Win+L.
 
 I check results read-only, and the results are recorded in this file.
+
+Results (2026-11-29, owner, real drive, Brave):
+
+| Step | Result |
+| --- | --- |
+| 1. Install | Passed. First run showed the old pre-phase-7 install (no Saved logins button); updating from the phase 7 build fixed it. |
+| 2. Create the vault | Passed. Suggest, Create, the passphrase shown once, Copy (clipboard empty after a minute), 2 phase 6 logins moved. |
+| 3. Fill on GitHub | Passed, PIN once, no second PIN window. |
+| 4. Add, edit, delete | Passed. |
+| 5. Another PC | Skipped (no second PC or account available); covered only by the automated another-PC tests. |
+| 6. Change the PIN | Passed: the window and the fill open with the new PIN. |
+| 7. Pull while saving | Passed: opened normally (no backup notice) with the old password. |
+| 8. Win+L | Passed: the window closed and the fill asked for the PIN again. |
+
+Read-only checks afterwards: `plugpass.ppvault` starts with `PPVAULT1`, and neither it nor the backup holds
+the site, usernames or test passwords in readable form; `spike-logins.bin` is gone; nothing new outside the
+drive's `PlugPass` folder and `%LOCALAPPDATA%\PlugPass` (only `vaults\<id>.seen` is new there). Found: the
+pull in step 7 left `plugpass.ppvault.tmp` (a complete copy of the cut-off save) on the drive, because the
+clean-up delete can't reach a pulled drive. Harmless (the next save replaces it; Open uses it only when the
+main file and the backup both fail, with the rollback check), but it lingers until then.
 
 ## Risks
 
