@@ -974,6 +974,7 @@ namespace PlugPass
                     n.Updated = Format(Stamp(b.Updated, now, now));
                     Entries.Add(n);
                     r.Added++;
+                    r.AddedLogins.Add(VaultSetup.SiteName(n.Origin) + " (" + n.Username + ")");
                 }
                 else if (string.Equals(e.Password, b.Password, StringComparison.Ordinal))
                 {

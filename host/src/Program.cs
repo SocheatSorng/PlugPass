@@ -763,6 +763,10 @@ namespace PlugPass
         private static void PrintRestore(MergeResult r)
         {
             Console.WriteLine(r.RestoreSummary());
+            foreach (string login in r.AddedLogins)
+            {
+                Console.WriteLine("added: " + login);
+            }
             foreach (string login in r.UpdatedLogins)
             {
                 Console.WriteLine("updated: " + login);

@@ -144,7 +144,8 @@ namespace PlugPass
         internal int Same;    // already on the drive (restore: up to date; import: already saved)
         internal int Skipped; // invalid: not https, empty, too long
         internal int Full;    // not added: the vault is full
-        internal readonly List<string> UpdatedLogins = new List<string>(); // "github.com (alice)"
+        internal readonly List<string> AddedLogins = new List<string>(); // "github.com (alice)"
+        internal readonly List<string> UpdatedLogins = new List<string>();
 
         internal bool Changed
         {

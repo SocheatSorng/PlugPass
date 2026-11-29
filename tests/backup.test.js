@@ -478,6 +478,11 @@ test("restore merges: newer wins, older is kept, nothing is deleted, the counts 
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /Added 1, updated 1, already up to date 2, skipped 3\./);
   assert.match(r.out, /^updated: site3\.example \(user3\)\r?$/m);
+  // Added logins are listed too (phase 10, decision 5), and only those.
+  assert.deepEqual(
+    r.out.split(/\r?\n/).filter((l) => l.startsWith("added: ")),
+    ["added: site4.example (user4)"],
+  );
   const got = Object.fromEntries(list(fresh).map((e) => [e.username, e]));
   assert.deepEqual(Object.keys(got).sort(), ["user1", "user2", "user3", "user4", "user9"]);
   assert.equal(got.user2.password, "backup-pw-2");

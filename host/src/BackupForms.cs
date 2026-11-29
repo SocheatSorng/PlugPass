@@ -83,7 +83,7 @@ namespace PlugPass
             {
                 Label warn = BackupUi.NewLabel("This backup is on the same drive as your saved logins, so it is lost with the drive. "
                     + "Copy it to another drive or a cloud folder too.", TextWidth);
-                warn.ForeColor = BackupUi.Red;
+                warn.ForeColor = BackupUi.Warning; // a warning, not an error (phase 10, decision 5)
                 layout.Controls.Add(warn);
             }
 
@@ -297,28 +297,38 @@ namespace PlugPass
     // Shared look of the backup windows, and the summaries shown after a restore or an import.
     internal static class BackupUi
     {
-        internal static readonly Color Red = Color.FromArgb(196, 43, 28);
+        internal static readonly Color Red = Color.FromArgb(196, 43, 28); // errors only
+        internal static readonly Color Warning = Color.FromArgb(157, 93, 0); // as the PIN window's warnings
 
-        // "Added 12, updated 3, ..." and, when some passwords were replaced, which ones.
+        // "Added 12, updated 3, ..." and which logins were added and which passwords were replaced.
         internal static string RestoreMessage(MergeResult r)
         {
             string s = r.RestoreSummary();
-            if (r.UpdatedLogins.Count > 0)
-            {
-                s += "\n\nUpdated with the backup's newer password:";
-                int shown = Math.Min(r.UpdatedLogins.Count, 12);
-                for (int i = 0; i < shown; i++)
-                {
-                    s += "\n  " + r.UpdatedLogins[i];
-                }
-                if (r.UpdatedLogins.Count > shown)
-                {
-                    s += "\n  and " + (r.UpdatedLogins.Count - shown) + " more";
-                }
-            }
+            s += Logins("Added from the backup:", r.AddedLogins);
+            s += Logins("Updated with the backup's newer password:", r.UpdatedLogins);
             if (!r.Changed)
             {
                 s += "\n\nNothing on the drive was changed.";
+            }
+            return s;
+        }
+
+        // A titled list of at most 12 logins, then "and N more"; empty when there are none.
+        private static string Logins(string title, System.Collections.Generic.List<string> logins)
+        {
+            if (logins.Count == 0)
+            {
+                return "";
+            }
+            string s = "\n\n" + title;
+            int shown = Math.Min(logins.Count, 12);
+            for (int i = 0; i < shown; i++)
+            {
+                s += "\n  " + logins[i];
+            }
+            if (logins.Count > shown)
+            {
+                s += "\n  and " + (logins.Count - shown) + " more";
             }
             return s;
         }
