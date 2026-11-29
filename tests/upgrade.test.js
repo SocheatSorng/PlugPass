@@ -30,8 +30,8 @@ const RELOAD = "Reload the PlugPass extension in your browser's extensions page.
 const OLD = [
   { name: "0.3.0", commit: "c9de9b5", vault: false, backup: false },
   { name: "phase7", commit: "c2aca3f", vault: true, backup: false },
-  { name: "phase8", commit: "f8ee5fe", vault: true, backup: false },
-  { name: "phase9", commit: "a410315", vault: true, backup: true },
+  { name: "phase8", commit: "8591576", vault: true, backup: false },
+  { name: "phase9", commit: "c9fd2f0", vault: true, backup: true },
 ];
 
 const b64u = (buf) => Buffer.from(buf).toString("base64url");
@@ -45,6 +45,12 @@ function buildOld({ name, commit }) {
   mkdirSync(src, { recursive: true });
   const known = spawnSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: root });
   assert.equal(known.status, 0, `commit ${commit} missing: CI must check out the full history`);
+  // In this branch's own history, not just somewhere on this PC (a rewritten or local-only commit
+  // would pass here and fail in a fresh clone on CI).
+  const inHistory = spawnSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], {
+    cwd: root,
+  });
+  assert.equal(inHistory.status, 0, `commit ${commit} isn't in this branch's history`);
   const archive = spawnSync("git", ["archive", "--format=tar", commit, "host", "extension"], {
     cwd: root,
     maxBuffer: 256 * 1024 * 1024,
