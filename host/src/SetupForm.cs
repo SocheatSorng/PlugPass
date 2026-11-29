@@ -16,6 +16,8 @@ namespace PlugPass
         private readonly Button _create;
         private readonly Button _changePin;
         private readonly Button _windows;
+        private readonly Button _savedLogins;
+        private readonly VaultUnlock _unlock = new VaultUnlock(); // keeps the passphrase back-off while open
 
         internal SetupForm()
         {
@@ -140,10 +142,18 @@ namespace PlugPass
             _windows.MinimumSize = new Size(88, 28);
             _windows.Margin = new Padding(8, 0, 0, 0);
             _windows.Click += delegate { OpenWindowsSignIn(); };
+            _savedLogins = new Button();
+            _savedLogins.Text = "Saved logins...";
+            _savedLogins.AutoSize = true;
+            _savedLogins.MinimumSize = new Size(88, 28);
+            _savedLogins.Margin = new Padding(8, 0, 0, 0);
+            _savedLogins.Visible = false;
+            _savedLogins.Click += delegate { OpenSavedLogins(); };
             PinForm.SameWidth(_create, close, _changePin);
             buttons.Controls.Add(close);
             buttons.Controls.Add(_create);
             buttons.Controls.Add(_changePin);
+            buttons.Controls.Add(_savedLogins);
             buttons.Controls.Add(_windows);
             layout.Controls.Add(buttons);
             layout.SetColumnSpan(buttons, 2);
@@ -233,6 +243,8 @@ namespace PlugPass
                 _again.Clear();
             }
             _changePin.Visible = hasKey;
+            // A wiped key leaves only the vault: its saved logins still open with the passphrase.
+            _savedLogins.Visible = d != null && (hasKey || Vault.Exists(d.Root));
             _windows.Enabled = Installer.RunningInstalledCopy; // also without a drive: "turn off for all drives"
             AcceptButton = hasKey ? _changePin : _create;
         }
@@ -272,6 +284,109 @@ namespace PlugPass
                 f.ShowDialog(this);
             }
             UpdateState();
+        }
+
+        // No vault yet: create one (PIN + passphrase). Otherwise unlock it with the PIN or the
+        // passphrase, offer to move the phase 6 test logins in, and show the Saved logins window.
+        private void OpenSavedLogins()
+        {
+            DriveItem d = _drives.SelectedItem as DriveItem;
+            if (d == null)
+            {
+                return;
+            }
+            string root = d.Root;
+            Vault vault = null;
+            if (!Vault.Exists(root))
+            {
+                if (!KeyFile.Exists(root))
+                {
+                    return;
+                }
+                using (CreateVaultForm f = new CreateVaultForm(root))
+                {
+                    if (f.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+                    vault = f.Vault;
+                }
+            }
+            else
+            {
+                string errorName;
+                string error;
+                using (KeyLock held = KeyLock.Acquire(5000))
+                {
+                    if (held == null)
+                    {
+                        ShowMessage("A PlugPass PIN window is open. Finish or close it first.", true);
+                        return;
+                    }
+                    vault = _unlock.Open(root, null, new DialogPrompt(), out errorName, out error);
+                }
+                if (vault == null)
+                {
+                    ShowMessage(error, errorName != "NotAllowedError");
+                    return;
+                }
+                if (vault.FromBackup)
+                {
+                    MessageBox.Show(this, Vault.BackupNotice, "PlugPass", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                if (vault.RolledBack)
+                {
+                    MessageBox.Show(this, Vault.RollbackNotice, "PlugPass", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            OfferSpikeImport(vault);
+            using (SavedLoginsForm f = new SavedLoginsForm(root, vault))
+            {
+                f.ShowDialog(this);
+            }
+            UpdateState();
+        }
+
+        // Phase 6 kept test logins on this PC (spike-logins.bin). Move them into the vault if the
+        // owner agrees, then delete that file (phase 7 decision 2).
+        private void OfferSpikeImport(Vault vault)
+        {
+            int count = VaultSetup.SpikeCount();
+            if (count == 0)
+            {
+                SpikeImport.Delete();
+                return;
+            }
+            if (count < 0)
+            {
+                return; // no file, or unreadable: nothing to move (an unreadable file is left alone)
+            }
+            if (MessageBox.Show(this, "PlugPass found " + count + (count == 1 ? " test login" : " test logins")
+                    + " from phase 6 on this PC. Move " + (count == 1 ? "it" : "them") + " into the saved logins on this drive?\n\n"
+                    + "The test file on this PC is deleted afterwards.", "PlugPass",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+            string problem = "A PlugPass window is busy; nothing was moved.";
+            int moved = 0;
+            int skipped = 0;
+            try
+            {
+                using (KeyLock held = KeyLock.Acquire(5000))
+                {
+                    if (held != null)
+                    {
+                        problem = VaultSetup.ImportSpike(vault, out moved, out skipped);
+                    }
+                }
+            }
+            catch (IOException ex)
+            {
+                problem = "Couldn't save to the drive: " + ex.Message;
+            }
+            MessageBox.Show(this, problem ?? (moved + " moved" + (skipped > 0 ? ", " + skipped + " already saved or not usable" : "") + "."),
+                "PlugPass", MessageBoxButtons.OK, problem == null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
 
         private void ShowMessage(string text, bool isProblem)

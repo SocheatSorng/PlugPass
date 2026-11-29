@@ -138,6 +138,16 @@ namespace PlugPass
             {
                 return Locked(delegate { return UnlockCheck(args[1]); });
             }
+            if (args.Length == 1 && args[0] == "site-normalize")
+            {
+                // stdin: one typed site per line; prints the origin the Saved logins window would save.
+                string typed;
+                while ((typed = StdIn.ReadLine()) != null)
+                {
+                    Console.WriteLine(VaultSetup.NormalizeSite(typed));
+                }
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "passphrase-check")
             {
                 // stdin: one passphrase per line; prints "ok" or the problem for each.
@@ -447,6 +457,7 @@ namespace PlugPass
         private static readonly string[] VaultCommands =
         {
             "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete", "vault-passphrase", "vault-link",
+            "vault-search", "vault-import-spike",
         };
 
         // Test build only (the Saved logins window replaces these in task 6). Secrets come on stdin,
@@ -460,6 +471,8 @@ namespace PlugPass
         //   vault-delete <dir>       open, id
         //   vault-passphrase <dir>   open, new passphrase
         //   vault-link <dir>         open, PIN of the drive's current key
+        //   vault-search <dir>       open, query          prints the matches like vault-list
+        //   vault-import-spike <dir> open                 moves the phase 6 test logins in
         private static int VaultCommand(string command, string root)
         {
             if (command == "vault-create")
@@ -491,7 +504,11 @@ namespace PlugPass
                 }
                 if (command == "vault-list")
                 {
-                    return PrintEntries(vault);
+                    return PrintEntries(vault.Entries);
+                }
+                if (command == "vault-search")
+                {
+                    return PrintEntries(VaultSetup.Search(vault.Entries, StdIn.ReadLine()));
                 }
                 // Lets tests keep the vault open (outside the key lock) before writing, like a Saved
                 // logins window left open while another process saves.
@@ -514,33 +531,19 @@ namespace PlugPass
             }
         }
 
+        // The same steps as "Save logins on this drive" in PlugPass setup (VaultSetup.Create).
         private static int CreateVault(string root)
         {
             string pin = StdIn.ReadLine();
             string passphrase = StdIn.ReadLine();
-            string problem = Vault.CheckPassphrase(passphrase);
+            Vault vault;
+            int code;
+            string problem = VaultSetup.Create(root, pin, passphrase, passphrase, out vault, out code);
             if (problem != null)
             {
-                return Fail(7, problem);
+                return Fail(code, problem);
             }
-            if (Vault.Exists(root))
-            {
-                return Fail(7, "This drive already has saved logins.");
-            }
-            KeyFile kf;
-            int code = UnlockDriveKey(root, pin, out kf);
-            if (code != 0)
-            {
-                return code;
-            }
-            try
-            {
-                Vault.Create(root, kf.KeyId, kf.Payload.Master, passphrase).Lock();
-            }
-            finally
-            {
-                Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length);
-            }
+            vault.Lock();
             Console.WriteLine("Created vault");
             return 0;
         }
@@ -574,6 +577,16 @@ namespace PlugPass
                         }
                         Console.WriteLine("Linked to key " + Hex(kf.KeyId));
                         return 0;
+                    case "vault-import-spike":
+                        int moved;
+                        int skipped;
+                        string problem = VaultSetup.ImportSpike(vault, out moved, out skipped);
+                        if (problem != null)
+                        {
+                            return Fail(6, problem);
+                        }
+                        Console.WriteLine("moved " + moved + " skipped " + skipped);
+                        return 0;
                     case "vault-add":
                         Console.WriteLine("Saved login " + vault.Add(StdIn.ReadLine(), StdIn.ReadLine(), StdIn.ReadLine()));
                         return 0;
@@ -599,10 +612,10 @@ namespace PlugPass
             }
         }
 
-        private static int PrintEntries(Vault vault)
+        private static int PrintEntries(List<LoginEntry> entries)
         {
             List<object> items = new List<object>();
-            foreach (LoginEntry e in vault.Entries)
+            foreach (LoginEntry e in entries)
             {
                 Dictionary<string, object> m = new Dictionary<string, object>();
                 m["id"] = e.Id;
