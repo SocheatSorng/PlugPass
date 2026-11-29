@@ -280,6 +280,15 @@ namespace PlugPass
             }
         }
 
+        public SaveAnswer AskSave(SaveQuestion q)
+        {
+            using (SaveLoginForm f = new SaveLoginForm(q))
+            {
+                Show(f);
+                return f.Answer;
+            }
+        }
+
         public bool Confirm(string message)
         {
             return MessageBox.Show(message, "PlugPass", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
@@ -392,6 +401,28 @@ namespace PlugPass
             return Environment.GetEnvironmentVariable("PLUGPASS_TEST_CONFIRM") != "no";
         }
 
+        // PLUGPASS_TEST_SAVE holds the answers to the save window, in order, separated by '|': "save"
+        // clicks Save (or Update), anything else Not now; none left: Not now.
+        // PLUGPASS_TEST_SAVE_USERNAME is what the person types when the page had no username.
+        public SaveAnswer AskSave(SaveQuestion q)
+        {
+            Console.Error.WriteLine("save:" + (q.IsUpdate ? "update" : "new") + ":" + q.Site + ":"
+                + (q.Inside ?? "") + ":" + (q.Username ?? ""));
+            if (_saves == null)
+            {
+                string all = Environment.GetEnvironmentVariable("PLUGPASS_TEST_SAVE");
+                _saves = string.IsNullOrEmpty(all) ? new string[0] : all.Split('|');
+            }
+            SaveAnswer a = new SaveAnswer();
+            a.Save = _nextSave < _saves.Length && _saves[_nextSave] == "save";
+            _nextSave++;
+            string typed = Environment.GetEnvironmentVariable("PLUGPASS_TEST_SAVE_USERNAME");
+            a.Username = !a.Save ? null : (string.IsNullOrEmpty(q.Username) ? typed : q.Username);
+            return a;
+        }
+
+        private string[] _saves;
+        private int _nextSave;
         private string[] _passphrases;
         private int _nextPassphrase;
     }

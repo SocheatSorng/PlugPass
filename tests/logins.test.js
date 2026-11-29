@@ -78,8 +78,8 @@ function session(
   const log = r.stderr
     .toString()
     .split(/\r?\n/)
-    .filter((l) => /^(pin|passphrase|confirm|tell):/.test(l));
-  return { replies, log, stdout: r.stdout, code: r.status };
+    .filter((l) => /^(pin|passphrase|confirm|tell|save):/.test(l));
+  return { replies, log, stdout: r.stdout, stderr: r.stderr.toString(), code: r.status };
 }
 
 const pinAsks = (log) => log.filter((l) => l.startsWith("pin:")).length;
@@ -625,4 +625,187 @@ test("another vault file put in place while unlocked forgets the unlock", async 
   assert.equal(reply.status, "error");
   assert.equal(reply.accounts, undefined);
   await port.close();
+});
+
+// ---- Save after login (phase 8): logins.save ----
+
+const SAVE_SITE = "https://save.example";
+const save = (username, password, { origin = SAVE_SITE, inside = null, seq = 5 } = {}) => ({
+  type: "logins.save",
+  origin,
+  username,
+  password,
+  inside,
+  seq,
+});
+const vaultBytes = (root) => readFileSync(join(root, "PlugPass", "plugpass.ppvault"));
+const saveAsks = (log) => log.filter((l) => l.startsWith("save:"));
+let saveDrives = 0;
+function freshVault() {
+  const root = join(out, `save-drive-${++saveDrives}`);
+  mkdirSync(root, { recursive: true });
+  assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  assert.equal(cli(["vault-create", root], [PIN, PASS]).code, 0);
+  return root;
+}
+const answers = (list, extra = {}) => ({ PLUGPASS_TEST_SAVE: list.join("|"), ...extra });
+function savedFor(root, origin = SAVE_SITE) {
+  const r = session([list(origin, 1)], { root });
+  return r.replies[0].accounts.map((a) => a.username).sort();
+}
+function passwordOf(root, username, origin = SAVE_SITE) {
+  const first = session([list(origin, 1)], { root });
+  const id = first.replies[0].accounts.find((a) => a.username === username).id;
+  return session([fill(id, origin, 2)], { root }).replies[0].password;
+}
+
+test("save: a new login, locked vault: the save window first, then the PIN; then it fills", () => {
+  const root = freshVault();
+  const r = session([save("dora", "dora-pass-1")], { root, env: answers(["save"]) });
+  assert.deepEqual(r.replies[0], { status: "ok", result: "saved", seq: 5 });
+  assert.equal(r.log[0], "save:new:save.example::dora");
+  assert.match(r.log[1], /^pin:get:save\.example:/);
+  assert.equal(passwordOf(root, "dora"), "dora-pass-1");
+});
+
+test("save: the same login already saved: no window, nothing written", () => {
+  const root = freshVault();
+  session([save("dora", "same-pw")], { root, env: answers(["save"]) });
+  const before = vaultBytes(root);
+  // Unlocked first (a list), then the same login: no window at all.
+  const r = session([list(SAVE_SITE, 1), save("dora", "same-pw")], { root });
+  assert.deepEqual(r.replies[1], { status: "ok", result: "same", seq: 5 });
+  assert.deepEqual(saveAsks(r.log), []);
+  assert.ok(vaultBytes(root).equals(before));
+  // Locked: PlugPass asks to save first (it can't know yet), then finds it's the same: nothing written.
+  const locked = session([save("dora", "same-pw")], { root, env: answers(["save"]) });
+  assert.equal(locked.replies[0].result, "same");
+  assert.ok(vaultBytes(root).equals(before));
+});
+
+test("save: a changed password asks 'Update' (unlocked) and replaces the saved one", () => {
+  const root = freshVault();
+  session([save("dora", "old-pw")], { root, env: answers(["save"]) });
+  const r = session([list(SAVE_SITE, 1), save("dora", "new-pw")], {
+    root,
+    env: answers(["save"]),
+  });
+  assert.deepEqual(saveAsks(r.log), ["save:update:save.example::dora"]);
+  assert.equal(r.replies[1].result, "updated");
+  assert.equal(passwordOf(root, "dora"), "new-pw");
+  assert.deepEqual(savedFor(root), ["dora"]);
+});
+
+test("save: locked vault and a changed password: Update is asked separately after the PIN", () => {
+  const root = freshVault();
+  session([save("dora", "old-pw")], { root, env: answers(["save"]) });
+  const before = vaultBytes(root);
+  const no = session([save("dora", "typo-pw")], { root, env: answers(["save", "notnow"]) });
+  assert.deepEqual(saveAsks(no.log), [
+    "save:new:save.example::dora",
+    "save:update:save.example::dora",
+  ]);
+  assert.equal(no.replies[0].result, "declined");
+  assert.ok(vaultBytes(root).equals(before));
+  const yes = session([save("dora", "new-pw")], { root, env: answers(["save", "save"]) });
+  assert.equal(yes.replies[0].result, "updated");
+  assert.equal(passwordOf(root, "dora"), "new-pw");
+});
+
+test("save: Not now changes nothing, asks no PIN, and isn't asked again until the helper locks", () => {
+  const root = freshVault();
+  const before = vaultBytes(root);
+  const r = session(
+    [
+      save("erin", "pw-1", { seq: 1 }),
+      save("erin", "pw-1", { seq: 2 }),
+      save("erin", "pw-2", { seq: 3 }),
+      { type: "logins.lock", seq: 4 },
+      save("erin", "pw-1", { seq: 5 }),
+    ],
+    { root, env: answers(["notnow", "notnow"]) },
+  );
+  assert.deepEqual(
+    r.replies.map((x) => x.result ?? x.status),
+    ["declined", "declined", "declined", "ok", "declined"],
+  );
+  assert.equal(saveAsks(r.log).length, 2); // first time, and again after the lock
+  assert.equal(pinAsks(r.log), 0);
+  assert.ok(vaultBytes(root).equals(before));
+});
+
+test("save: no drive, or a drive without a vault: 'skipped', no window", () => {
+  const none = session([save("x", "pw")], { root: null, env: answers(["save"]) });
+  assert.deepEqual(none.replies[0], { status: "ok", result: "skipped", seq: 5 });
+  assert.deepEqual(none.log, []);
+  const root = join(out, "save-no-vault");
+  mkdirSync(root, { recursive: true });
+  assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  const noVault = session([save("x", "pw")], { root, env: answers(["save"]) });
+  assert.equal(noVault.replies[0].result, "skipped");
+  assert.deepEqual(noVault.log, []);
+});
+
+test("save: two accounts on one site are both kept and both offered", () => {
+  const root = freshVault();
+  session([save("dora", "dora-pw"), save("eve", "eve-pw", { seq: 6 })], {
+    root,
+    env: answers(["save", "save"]),
+  });
+  assert.deepEqual(savedFor(root), ["dora", "eve"]);
+  assert.equal(passwordOf(root, "eve"), "eve-pw");
+});
+
+test("save: no username on the page: the one typed in the save window is used", () => {
+  const root = freshVault();
+  const r = session([save(null, "pw-typed")], {
+    root,
+    env: answers(["save"], { PLUGPASS_TEST_SAVE_USERNAME: "typed-user" }),
+  });
+  assert.equal(r.log[0], "save:new:save.example::");
+  assert.equal(r.replies[0].result, "saved");
+  assert.deepEqual(savedFor(root), ["typed-user"]);
+});
+
+test("save: a login in a frame names the site around it", () => {
+  const root = freshVault();
+  const r = session([save("dora", "pw", { inside: "news.example" })], { root });
+  assert.equal(r.log[0], "save:new:save.example:news.example:dora");
+});
+
+test("save: http, look-alike and oversized requests are refused with no window", () => {
+  const root = freshVault();
+  const before = vaultBytes(root);
+  const bad = [
+    save("x", "pw", { origin: "http://save.example" }),
+    save("x", "pw", { origin: "https://Save.example" }),
+    save("x", "pw", { origin: "https://save.example/login" }),
+    save("x", "pw", { origin: "https://user@save.example" }),
+    save("x", "p".repeat(1025)),
+    save("u".repeat(1025), "pw"),
+    save("x", ""),
+    save("x", "pw", { inside: "i".repeat(256) }),
+  ];
+  const r = session(bad, { root, env: answers(bad.map(() => "save")) });
+  assert.equal(r.replies.length, bad.length);
+  for (const reply of r.replies) assert.equal(reply.status, "error", JSON.stringify(reply));
+  assert.deepEqual(r.log, []);
+  assert.ok(vaultBytes(root).equals(before));
+});
+
+test("save: the password never appears in the helper's output or logs", () => {
+  const root = freshVault();
+  const secret = "Sav3d-Pa55word-xyz";
+  const r = session([save("dora", secret), list(SAVE_SITE, 6)], { root, env: answers(["save"]) });
+  assert.equal(r.replies[0].result, "saved");
+  assert.ok(!r.stdout.toString("utf8").includes(secret));
+  assert.ok(!r.stderr.includes(secret));
+  for (const f of readdirSync(home, { recursive: true })) {
+    const p = join(home, String(f));
+    try {
+      assert.ok(!readFileSync(p).includes(secret), p);
+    } catch (e) {
+      if (e.code !== "EISDIR") throw e;
+    }
+  }
 });

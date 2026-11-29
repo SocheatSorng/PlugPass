@@ -17,6 +17,11 @@ namespace PlugPass
     //   { type: "logins.list", origin, seq }        -> { status: "ok", seq, accounts: [ { id, username } ] }
     //   { type: "logins.fill", origin, login, seq } -> { status: "ok", seq, username, password }
     //   { type: "logins.lock", seq }                -> { status: "ok", seq }
+    //   { type: "logins.save", origin, username, password, inside, seq }
+    //        -> { status: "ok", seq, result: "saved" | "updated" | "same" | "declined" | "skipped" }
+    //      Save after login (phase 8): asks in the helper's own window first ("Save" / "Not now"), and
+    //      only after Save, if locked, for the PIN or passphrase. No drive or no vault: "skipped", no
+    //      window. A declined login (origin + username) isn't asked again until the helper locks.
     // Errors: { status: "error", seq, name, message, fallback: false }.
     internal sealed class LoginSession
     {
@@ -37,6 +42,7 @@ namespace PlugPass
         private int _locks; // how many times Lock() ran; guarded by _sync
         private int _checking;
         private readonly VaultUnlock _unlock = new VaultUnlock(); // PIN or passphrase, with the back-off
+        private readonly HashSet<string> _declined = new HashSet<string>(StringComparer.Ordinal); // guarded by _sync
 
         internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
         {
@@ -60,6 +66,7 @@ namespace PlugPass
                 _root = null;
                 _keyId = null;
                 _tag = null;
+                _declined.Clear();
                 _locks++;
                 prompt = _prompt;
             }
@@ -197,6 +204,10 @@ namespace PlugPass
                 Lock();
                 return Ok();
             }
+            if (type == "logins.save")
+            {
+                return SaveLogin(req, prompt);
+            }
             if (type != "logins.list" && type != "logins.fill")
             {
                 return Error("NotSupportedError", "Unknown request.");
@@ -258,6 +269,204 @@ namespace PlugPass
                 }
             }
             return Error("NotFoundError", "No saved login for this site.");
+        }
+
+        // Save after login. The password lives only in this request: it is never logged, and the
+        // request's copy is dropped right away.
+        private Dictionary<string, object> SaveLogin(Dictionary<string, object> req, IPinPrompt prompt)
+        {
+            string origin = Json.Str(req, "origin");
+            string username = Json.Str(req, "username");
+            string password = Json.Str(req, "password");
+            string inside = Json.Str(req, "inside");
+            req.Remove("password");
+            if (!IsFillOrigin(origin))
+            {
+                return Error("SecurityError", "PlugPass saves logins only from secure (https) pages.");
+            }
+            if (string.IsNullOrEmpty(password) || password.Length > Vault.MaxField
+                || (username != null && username.Length > Vault.MaxField)
+                || (inside != null && inside.Length > 255))
+            {
+                return Error("DataError", "This login can't be saved.");
+            }
+            if (username != null && username.Length == 0)
+            {
+                username = null;
+            }
+            string root = _findDrive();
+            if (root == null || !Vault.Exists(root))
+            {
+                return Result("skipped"); // nowhere to save: say nothing
+            }
+            int locksBefore;
+            lock (_sync)
+            {
+                if (username != null && _declined.Contains(DeclineKey(origin, username)))
+                {
+                    return Result("declined");
+                }
+                locksBefore = _locks;
+            }
+            // Already unlocked: compare now, so the same login asks nothing and a changed one asks
+            // "Update". Locked: PlugPass doesn't know yet, and asks to save first.
+            bool knownUpdate = false;
+            if (username != null && StillUnlocked() && Refresh() == null)
+            {
+                LoginEntry saved = Saved(origin, username);
+                if (saved != null && saved.Password == password)
+                {
+                    return Result("same");
+                }
+                knownUpdate = saved != null;
+            }
+            SaveAnswer answer = prompt.AskSave(Question(origin, inside, username, knownUpdate));
+            if (answer == null || !answer.Save || string.IsNullOrEmpty(answer.Username)
+                || answer.Username.Length > Vault.MaxField)
+            {
+                Decline(origin, username, locksBefore);
+                return Result("declined");
+            }
+            username = answer.Username;
+            Dictionary<string, object> error = EnsureUnlocked(root, origin, prompt);
+            if (error != null)
+            {
+                return error;
+            }
+            if (!StillUnlocked())
+            {
+                Lock();
+                return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
+            }
+            string stale = Refresh();
+            if (stale != null)
+            {
+                Lock();
+                return Error("NotReadableError", stale);
+            }
+            LoginEntry existing = Saved(origin, username);
+            if (existing != null && existing.Password == password)
+            {
+                return Result("same");
+            }
+            if (existing != null && !knownUpdate)
+            {
+                // The vault was locked when PlugPass asked "Save?": replacing a saved password is asked
+                // separately, naming the username.
+                lock (_sync)
+                {
+                    locksBefore = _locks;
+                }
+                SaveAnswer again = prompt.AskSave(Question(origin, inside, username, true));
+                if (again == null || !again.Save)
+                {
+                    Decline(origin, username, locksBefore);
+                    return Result("declined");
+                }
+            }
+            return Write(origin, username, password, existing == null ? null : existing.Id);
+        }
+
+        private static string DeclineKey(string origin, string username)
+        {
+            return origin + "\n" + username;
+        }
+
+        // Remembers "Not now" (in memory, until the next lock), unless a lock closed the window.
+        private void Decline(string origin, string username, int locksBefore)
+        {
+            if (username == null)
+            {
+                return; // no username to remember it by: the next sign-in may ask again
+            }
+            lock (_sync)
+            {
+                if (_locks == locksBefore)
+                {
+                    _declined.Add(DeclineKey(origin, username));
+                }
+            }
+        }
+
+        private static SaveQuestion Question(string origin, string inside, string username, bool isUpdate)
+        {
+            SaveQuestion q = new SaveQuestion();
+            q.Site = new Uri(origin).Authority;
+            q.Inside = inside;
+            q.Username = username;
+            q.IsUpdate = isUpdate;
+            return q;
+        }
+
+        // The saved login for exactly this origin and username, or null.
+        private LoginEntry Saved(string origin, string username)
+        {
+            List<LoginEntry> mine = ForOrigin(origin);
+            if (mine == null)
+            {
+                return null;
+            }
+            foreach (LoginEntry e in mine)
+            {
+                if (string.Equals(e.Username, username, StringComparison.Ordinal))
+                {
+                    return e;
+                }
+            }
+            return null;
+        }
+
+        // Adds or updates under KeyLock with the vault's safe write (it re-reads the drive first).
+        private Dictionary<string, object> Write(string origin, string username, string password, string id)
+        {
+            using (KeyLock held = KeyLock.Acquire(RefreshLockMs))
+            {
+                if (held == null)
+                {
+                    return Error("NotAllowedError", "Another PlugPass window is busy with the saved logins. Try again.");
+                }
+                lock (_sync)
+                {
+                    if (_vault == null)
+                    {
+                        return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
+                    }
+                    try
+                    {
+                        string result;
+                        if (id != null && _vault.Update(id, origin, username, password))
+                        {
+                            result = "updated";
+                        }
+                        else
+                        {
+                            _vault.Add(origin, username, password);
+                            result = "saved";
+                        }
+                        _tag = Vault.HeaderTag(_root);
+                        return Result(result);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        return Error("DataError", ex.Message);
+                    }
+                    catch (IOException ex)
+                    {
+                        return Error("NotReadableError", ex.Message);
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        return Error("NotReadableError", ex.Message);
+                    }
+                }
+            }
+        }
+
+        private static Dictionary<string, object> Result(string result)
+        {
+            Dictionary<string, object> r = Ok();
+            r["result"] = result;
+            return r;
         }
 
         // Re-reads the unlocked vault from the drive, holding KeyLock. Null, or why it failed.

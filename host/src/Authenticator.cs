@@ -56,6 +56,9 @@ namespace PlugPass
         // A yes/no question (No is the default); true for yes.
         bool Confirm(string message);
 
+        // Save after login: "Save this login?" / "Update the saved password?" (Not now is the default).
+        SaveAnswer AskSave(SaveQuestion q);
+
         // Closes a PIN or passphrase window that is open right now (Windows locked meanwhile). Safe
         // from any thread; the question then counts as cancelled.
         void CloseOpenWindow();
