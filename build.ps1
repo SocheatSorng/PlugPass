@@ -32,6 +32,8 @@ $cp = Join-Path $root 'credprov'
 foreach ($v in @(@{ Out = 'bin'; Def = '' }, @{ Out = 'bin\test'; Def = '/DPLUGPASS_TESTHOOKS' })) {
     $obj = Join-Path $root ('obj\credprov\' + ($v.Out -replace '\\', '-'))
     New-Item -ItemType Directory -Force $obj | Out-Null
+    # The tile is built first, so its output folder may not exist yet (a fresh checkout, as on CI).
+    New-Item -ItemType Directory -Force (Join-Path $root $v.Out) | Out-Null
     $dll = Join-Path $root "$($v.Out)\PlugPassCredProv.dll"
     $cmd = "cl $cflags $($v.Def) /Fo`"$obj\\`" /LD `"$cp\src\provider.cpp`" `"$cp\src\winkey.cpp`" " +
            "/link /DLL /DEF:`"$cp\src\credprov.def`" /OUT:`"$dll`" /GUARD:CF /DYNAMICBASE /NXCOMPAT /IMPLIB:`"$obj\credprov.lib`""

@@ -107,6 +107,11 @@ test("release.yml: runs on v* tags, checks everything, minimal permissions, pinn
   assert.equal(yml.match(/contents: write/g).length, 1, "write only on the publish job");
   // The job that runs repository code (lint tools, build, tests) has a read-only token; the one
   // that can write checks out nothing and runs no repository scripts.
+  // No cache in a release (zizmor cache-poisoning): setup-node caches unless told not to.
+  for (const step of yml.split(/\n\s+- name:/).filter((s) => s.includes("actions/setup-node@"))) {
+    assert.match(step, /package-manager-cache: false/, "setup-node without a cache");
+  }
+  assert.doesNotMatch(yml, /actions\/cache@/);
   const [buildJob, publishJob] = yml.split(/\n {2}publish:\n/);
   assert.ok(publishJob, "a separate publish job");
   assert.match(buildJob, /\n {2}build:\n[\s\S]*permissions:\n\s+contents: read\n/);
