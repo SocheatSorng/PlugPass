@@ -54,11 +54,13 @@ namespace PlugPass
                     ? "Update PlugPass on this PC to this version?"
                     : "PlugPass isn't installed on this PC yet.");
                 installText.Anchor = AnchorStyles.Left;
+                installText.Margin = new Padding(0, 0, 8, 0); // centred on the button's line
                 Button install = new Button();
                 install.Text = Installer.IsInstalled ? "Update" : "Install";
                 install.AutoSize = true;
                 install.MinimumSize = new Size(88, 28);
                 install.Anchor = AnchorStyles.Left;
+                install.Margin = Padding.Empty;
                 install.Click += delegate { InstallNow(); };
                 installRow.Controls.Add(installText);
                 installRow.Controls.Add(install);
@@ -75,11 +77,13 @@ namespace PlugPass
                 tileRow.Margin = new Padding(0, 0, 0, 16);
                 Label tileText = NewLabel("The Windows sign-in tile is from an older PlugPass. Update it?");
                 tileText.Anchor = AnchorStyles.Left;
+                tileText.Margin = new Padding(0, 0, 8, 0); // centred on the button's line
                 Button updateTile = new Button();
                 updateTile.Text = "Update";
                 updateTile.AutoSize = true;
                 updateTile.MinimumSize = new Size(88, 28);
                 updateTile.Anchor = AnchorStyles.Left;
+                updateTile.Margin = Padding.Empty;
                 updateTile.Click += delegate
                 {
                     if (UpdateTile())
@@ -93,7 +97,10 @@ namespace PlugPass
                 layout.SetColumnSpan(tileRow, 2);
             }
 
-            layout.Controls.Add(NewLabel("USB drive:"));
+            Label driveLabel = NewLabel("USB drive:");
+            driveLabel.Anchor = AnchorStyles.Left; // centred on the drive box and Refresh button
+            driveLabel.Margin = new Padding(0, 0, 8, 8);
+            layout.Controls.Add(driveLabel);
             FlowLayoutPanel driveRow = new FlowLayoutPanel();
             driveRow.AutoSize = true;
             driveRow.WrapContents = false;
@@ -177,13 +184,38 @@ namespace PlugPass
             _savedLogins.Visible = false;
             _savedLogins.Click += delegate { OpenSavedLogins(); };
             PinForm.SameWidth(_create, close, _changePin);
+            PinForm.SameWidth(_windows, _savedLogins);
             buttons.Controls.Add(close);
             buttons.Controls.Add(_create);
             buttons.Controls.Add(_changePin);
-            buttons.Controls.Add(_savedLogins);
-            buttons.Controls.Add(_windows);
-            layout.Controls.Add(buttons);
-            layout.SetColumnSpan(buttons, 2);
+            buttons.Margin = Padding.Empty;
+            buttons.WrapContents = false; // one row, also when the left group takes room
+            // The windows that open from here on the row's left edge, apart from this window's own
+            // actions on the right (as the new-vault window does). Same tab order as before: Close,
+            // Set up drive, Change PIN..., Saved logins..., Windows sign-in....
+            FlowLayoutPanel others = new FlowLayoutPanel();
+            others.AutoSize = true;
+            others.WrapContents = false;
+            others.Margin = new Padding(0, 0, 16, 0);
+            others.Padding = Padding.Empty;
+            _windows.Margin = new Padding(0, 0, 8, 0);
+            _savedLogins.Margin = new Padding(0, 0, 8, 0);
+            _windows.TabIndex = 1;
+            _savedLogins.TabIndex = 0;
+            others.Controls.Add(_windows);
+            others.Controls.Add(_savedLogins);
+            TableLayoutPanel row = new TableLayoutPanel();
+            row.AutoSize = true;
+            row.ColumnCount = 2;
+            row.RowCount = 1;
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.Dock = DockStyle.Fill;
+            row.Margin = new Padding(0, 16, 0, 0);
+            row.Controls.Add(buttons, 1, 0);
+            row.Controls.Add(others, 0, 0);
+            layout.Controls.Add(row);
+            layout.SetColumnSpan(row, 2);
 
             Controls.Add(layout);
             AcceptButton = _create;

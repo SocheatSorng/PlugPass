@@ -64,15 +64,18 @@ namespace PlugPass
             _password.Margin = new Padding(0, 0, 0, 8);
             layout.Controls.Add(_password);
 
+            // Keeps its line even when empty, so the window doesn't jump when a message appears.
             _message = NewLabel("");
             _message.ForeColor = Color.FromArgb(196, 43, 28);
+            _message.Margin = Padding.Empty;
             layout.Controls.Add(_message);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.AutoSize = true;
             buttons.FlowDirection = FlowDirection.RightToLeft;
             buttons.Dock = DockStyle.Fill;
-            buttons.Margin = new Padding(0, 12, 0, 0);
+            buttons.Margin = Padding.Empty;
+            buttons.WrapContents = false; // one row, also when the left group takes room
             Button close = NewButton("Close");
             close.Click += delegate { Close(); };
             _turnOff = NewButton("Turn off");
@@ -85,8 +88,20 @@ namespace PlugPass
             buttons.Controls.Add(close);
             buttons.Controls.Add(_turnOff);
             buttons.Controls.Add(_turnOn);
-            buttons.Controls.Add(_turnOffAll);
-            layout.Controls.Add(buttons);
+            // The lost-drive rescue on the row's left edge, apart from this drive's actions on the right
+            // (as the new-vault window does). Same tab order as before.
+            _turnOffAll.Margin = new Padding(0, 0, 16, 0);
+            TableLayoutPanel row = new TableLayoutPanel();
+            row.AutoSize = true;
+            row.ColumnCount = 2;
+            row.RowCount = 1;
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.Dock = DockStyle.Fill;
+            row.Margin = new Padding(0, 16, 0, 0);
+            row.Controls.Add(buttons, 1, 0);
+            row.Controls.Add(_turnOffAll, 0, 0);
+            layout.Controls.Add(row);
 
             Controls.Add(layout);
             AcceptButton = _turnOn;
@@ -110,8 +125,11 @@ namespace PlugPass
                 return;
             }
             bool on = WindowsKey.IsEnrolled(_root) && TileInstaller.IsInstalled;
+            bool rejected = on && WindowsKey.IsRejected(_root);
+            // Rejected needs the user to act: a warning colour; plain text otherwise.
+            _status.ForeColor = rejected ? Color.FromArgb(157, 93, 0) : SystemColors.ControlText;
             _status.Text = !on ? "Windows sign-in is off for this drive."
-                : WindowsKey.IsRejected(_root)
+                : rejected
                     ? "Windows rejected the saved password (did you change it?). Type your current password and click Update."
                     : "Windows sign-in is ON for this drive.";
             _turnOn.Text = on ? "Update" : "Turn on";
