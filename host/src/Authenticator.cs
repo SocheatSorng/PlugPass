@@ -24,16 +24,36 @@ namespace PlugPass
         internal string Pin;
     }
 
+    // The vault passphrase, asked when this PC can't use the drive's PIN (another PC, or the key was
+    // erased). WaitSeconds > 0 after wrong tries: the window doesn't accept an answer before then.
+    internal sealed class PassphraseQuestion
+    {
+        internal string Host;
+        internal string Error;
+        internal int WaitSeconds;
+    }
+
+    internal sealed class PassphraseAnswer
+    {
+        internal Decision Decision; // Allow or Cancel
+        internal string Passphrase;
+    }
+
     // The person's side: PIN entry (user presence + verification), account choice, short notices.
     // Fallback = "use another security key" (the browser's own).
     internal interface IPinPrompt
     {
         PinAnswer AskPin(PinQuestion q);
 
+        PassphraseAnswer AskPassphrase(PassphraseQuestion q);
+
         // Index of the chosen account, or -1 to cancel.
         int ChooseAccount(string rpId, string[] accounts);
 
         void Tell(string message);
+
+        // A yes/no question; true for yes.
+        bool Confirm(string message);
     }
 
     // Security key backed by the PlugPass USB drive: answers WebAuthn create/get requests (from the

@@ -7,9 +7,11 @@ using System.Threading;
 namespace PlugPass
 {
     // Saved logins for the extension, over one long-running native messaging port
-    // (chrome.runtime.connectNative): the PIN is asked once, then the session stays unlocked until
-    // the extension sends logins.lock, the drive goes away, or the port (and this process) closes.
-    // Nothing unlocked is ever written to disk.
+    // (chrome.runtime.connectNative), from the vault on the drive (plugpass.ppvault). It is unlocked
+    // once: with the PIN on the PC that set the drive up (wrap B), otherwise with the vault passphrase
+    // in the helper's own window (wrap A). It stays unlocked until the extension sends logins.lock,
+    // the drive goes away, Windows locks, or the port (and this process) closes; the vault key is then
+    // cleared. Nothing unlocked is ever written to disk.
     //
     // Requests (origin added by the service worker from sender.origin, never by the page):
     //   { type: "logins.list", origin, seq }        -> { status: "ok", seq, accounts: [ { id, username } ] }
@@ -25,11 +27,14 @@ namespace PlugPass
         private readonly object _sync = new object();
         private readonly Func<string> _findDrive;
         private readonly Func<bool> _isSessionLocked;
-        private byte[] _keyId;   // the unlocked drive key's ID; null = locked
+        private Vault _vault;    // unlocked; null = locked
+        private string _root;    // the drive it came from
+        private byte[] _keyId;   // the key file on that drive at unlock (null: none)
         private Timer _watch;
         private SessionEvents _events;
         private int _locks; // how many times Lock() ran; guarded by _sync
         private int _checking;
+        private readonly VaultUnlock _unlock = new VaultUnlock(); // PIN or passphrase, with the back-off
 
         internal LoginSession(Func<string> findDrive, Func<bool> isSessionLocked)
         {
@@ -37,30 +42,36 @@ namespace PlugPass
             _isSessionLocked = isSessionLocked;
         }
 
-        // Forgets the unlock, and counts the lock: an unlock that was in progress (PIN window open,
-        // PBKDF2 running) when a lock happened is thrown away instead of kept (EnsureUnlocked).
+        // Forgets the unlock (clears the vault key), and counts the lock: an unlock that was in
+        // progress (PIN or passphrase window open, PBKDF2 running) when a lock happened is thrown away
+        // instead of kept (EnsureUnlocked).
         internal void Lock()
         {
             lock (_sync)
             {
+                if (_vault != null)
+                {
+                    _vault.Lock();
+                }
+                _vault = null;
+                _root = null;
                 _keyId = null;
                 _locks++;
             }
         }
 
-        private byte[] UnlockedKeyId()
+        private bool IsUnlocked()
         {
             lock (_sync)
             {
-                return _keyId;
+                return _vault != null;
             }
         }
 
         // Windows' own lock / sign-out / disconnect notices forget the unlock the moment they happen
         // (SessionEvents), however short the lock. On top of that, every second while unlocked: forget
-        // the unlock if the key drive is gone (or is another drive), or if Windows is locked. Pulling
-        // and re-plugging the same drive therefore asks for the PIN again. Every reply also re-checks
-        // (StillUnlocked).
+        // the unlock if the drive is gone (or is another drive), or if Windows is locked. Pulling and
+        // re-plugging the same drive therefore asks again. Every reply also re-checks (StillUnlocked).
         internal void StartWatching()
         {
             _events = SessionEvents.Start(Lock);
@@ -101,7 +112,7 @@ namespace PlugPass
             }
             try
             {
-                if (UnlockedKeyId() != null && !StillUnlocked())
+                if (IsUnlocked() && !StillUnlocked())
                 {
                     Lock();
                 }
@@ -112,21 +123,37 @@ namespace PlugPass
             }
         }
 
-        // The unlocked key's drive is plugged in and Windows isn't locked. Reads the key file without
-        // KeyLock: a half-written file only makes this answer false (locks), never true.
+        // The unlocked vault's drive is plugged in (same drive, same key file, vault still there) and
+        // Windows isn't locked. Reads without KeyLock: a half-written file only makes this answer
+        // false (locks), never true.
         private bool StillUnlocked()
         {
-            byte[] current = UnlockedKeyId();
+            string root;
+            byte[] keyId;
+            lock (_sync)
+            {
+                if (_vault == null)
+                {
+                    return false;
+                }
+                root = _root;
+                keyId = _keyId;
+            }
             // Without Windows' lock notices a short lock could go unseen: then never stay unlocked.
-            if (current == null || _events == null || !_events.Registered)
+            if (_events == null || !_events.Registered)
             {
                 return false;
             }
             try
             {
-                string root = _findDrive();
-                KeyFile kf = root == null ? null : KeyFile.Open(root);
-                return kf != null && Bytes.FixedTimeEquals(kf.KeyId, current) && !_isSessionLocked();
+                string now = _findDrive();
+                if (now == null || !string.Equals(now, root, StringComparison.OrdinalIgnoreCase) || !Vault.Exists(now))
+                {
+                    return false;
+                }
+                KeyFile kf = KeyFile.Open(now);
+                bool sameKey = keyId == null ? kf == null : kf != null && Bytes.FixedTimeEquals(kf.KeyId, keyId);
+                return sameKey && !_isSessionLocked();
             }
             catch (Exception)
             {
@@ -162,50 +189,72 @@ namespace PlugPass
             {
                 return Error("SecurityError", "PlugPass fills logins only on secure (https) pages.");
             }
-            List<LoginEntry> logins = SpikeLogins.Load(origin); // this origin's logins only
-            if (logins == null)
+            string root = _findDrive();
+            if (root == null)
             {
-                return Error("NotReadableError", "The saved logins can't be read.");
+                return Error("NotAllowedError", "No PlugPass drive is plugged in.");
             }
-            string id = Json.Str(req, "login");
-            LoginEntry chosen = null;
-            foreach (LoginEntry e in logins)
+            // A drive without saved logins: say so without asking for the PIN, so a click on the
+            // PlugPass icon doesn't open a PIN window where PlugPass has nothing to offer. (With a
+            // vault, which sites it holds is only known once it is unlocked.)
+            if (!Vault.Exists(root))
             {
-                if (id != null && e.Id == id)
-                {
-                    chosen = e;
-                }
+                return type == "logins.list" ? Accounts(new List<LoginEntry>()) : Error("NotFoundError", "No saved login for this site.");
             }
-            // Nothing saved for this site: say so without asking for the PIN, so pages can't make the
-            // PIN window pop up where PlugPass has nothing to offer.
-            if (type == "logins.list" && logins.Count == 0)
-            {
-                return Accounts(logins);
-            }
-            if (type == "logins.fill" && chosen == null)
-            {
-                return Error("NotFoundError", "No saved login for this site.");
-            }
-            Dictionary<string, object> error = EnsureUnlocked(origin, prompt);
+            Dictionary<string, object> error = EnsureUnlocked(root, origin, prompt);
             if (error != null)
             {
                 return error;
             }
             // Re-check right before answering: the drive may have been swapped or Windows locked
-            // while the PIN window was open, or since the last tick.
+            // while a window was open, or since the last tick.
             if (!StillUnlocked())
             {
                 Lock();
+                return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
+            }
+            List<LoginEntry> logins = ForOrigin(origin); // this origin's logins only
+            if (logins == null)
+            {
                 return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
             }
             if (type == "logins.list")
             {
                 return Accounts(logins);
             }
-            Dictionary<string, object> r = Ok();
-            r["username"] = chosen.Username;
-            r["password"] = chosen.Password;
-            return r;
+            string id = Json.Str(req, "login");
+            foreach (LoginEntry e in logins)
+            {
+                if (id != null && e.Id == id)
+                {
+                    Dictionary<string, object> r = Ok();
+                    r["username"] = e.Username;
+                    r["password"] = e.Password;
+                    return r;
+                }
+            }
+            return Error("NotFoundError", "No saved login for this site.");
+        }
+
+        // The unlocked vault's logins for exactly this origin; null when locked meanwhile.
+        private List<LoginEntry> ForOrigin(string origin)
+        {
+            lock (_sync)
+            {
+                if (_vault == null || _vault.Entries == null)
+                {
+                    return null;
+                }
+                List<LoginEntry> mine = new List<LoginEntry>();
+                foreach (LoginEntry e in _vault.Entries)
+                {
+                    if (string.Equals(e.Origin, origin, StringComparison.Ordinal))
+                    {
+                        mine.Add(e);
+                    }
+                }
+                return mine;
+            }
         }
 
         private static Dictionary<string, object> Accounts(List<LoginEntry> logins)
@@ -223,10 +272,11 @@ namespace PlugPass
             return r;
         }
 
-        // Unlocked and the same drive still there: nothing to ask. Otherwise the PIN, once. The key
-        // file is read only while holding KeyLock, because unlocking writes it back (wrong-PIN count):
-        // a copy read before the lock could undo another window's change (new PIN, new passkey).
-        private Dictionary<string, object> EnsureUnlocked(string origin, IPinPrompt prompt)
+        // Unlocked and the same drive still there: nothing to ask. Otherwise, once (VaultUnlock): the
+        // PIN when this PC can use the drive's key and the vault is linked to it, else the vault
+        // passphrase. Files are read only while holding KeyLock, because unlocking writes the key file
+        // back (wrong-PIN count): a copy read before the lock could undo another window's change.
+        private Dictionary<string, object> EnsureUnlocked(string root, string origin, IPinPrompt prompt)
         {
             if (_isSessionLocked())
             {
@@ -237,7 +287,7 @@ namespace PlugPass
             {
                 return null;
             }
-            // Without Windows' lock notices PlugPass can't stay unlocked: say so before asking the PIN.
+            // Without Windows' lock notices PlugPass can't stay unlocked: say so before asking.
             if (_events == null || !_events.Registered)
             {
                 return Error("NotAllowedError",
@@ -255,30 +305,36 @@ namespace PlugPass
                 {
                     return Error("NotAllowedError", "Another PlugPass window is still open.");
                 }
-                Dictionary<string, object> error;
-                KeyFile kf = Authenticator.FindKey(_findDrive, out error);
-                if (kf == null)
-                {
-                    return Error("NotAllowedError", (string)error["message"]);
-                }
                 string host = new Uri(origin).Host;
-                if (!Authenticator.UnlockWithPin(kf, false, host, prompt, out error))
+                KeyFile kf = KeyFile.Open(root);
+                byte[] keyId = kf == null ? null : (byte[])kf.KeyId.Clone();
+                string errorName;
+                string message;
+                Vault vault = _unlock.Open(root, host, prompt, out errorName, out message);
+                if (vault == null)
                 {
-                    return Error("NotAllowedError", (string)error["message"]);
+                    return Error(errorName, message);
                 }
-                if (kf.Payload != null && kf.Payload.Master != null)
+                if (vault.FromBackup)
                 {
-                    Array.Clear(kf.Payload.Master, 0, kf.Payload.Master.Length); // the spike doesn't need it
+                    prompt.Tell(Vault.BackupNotice);
+                }
+                if (vault.RolledBack)
+                {
+                    prompt.Tell(Vault.RollbackNotice);
                 }
                 lock (_sync)
                 {
                     if (_locks != locksBefore)
                     {
-                        // Windows was locked (or the drive pulled) while the PIN was being checked.
+                        // Windows was locked (or the drive pulled) while PlugPass was unlocking.
+                        vault.Lock();
                         return Error("NotAllowedError",
                             "The PC was locked while PlugPass was unlocking. Click the PlugPass icon again.");
                     }
-                    _keyId = (byte[])kf.KeyId.Clone();
+                    _vault = vault;
+                    _root = root;
+                    _keyId = keyId;
                 }
             }
             return null;

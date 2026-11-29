@@ -35,10 +35,14 @@ namespace PlugPass
 
             layout.Margin = Padding.Empty;
 
-            Label title = NewLabel(q.IsCreate ? "Add your PlugPass key to " + q.RpId + "?" : "Sign in to " + q.RpId + " with PlugPass?", 12);
+            // No site: the Saved logins window in PlugPass setup asks.
+            bool forWindow = q.RpId == null;
+            Label title = NewLabel(forWindow ? "Open your saved logins?"
+                : q.IsCreate ? "Add your PlugPass key to " + q.RpId + "?" : "Sign in to " + q.RpId + " with PlugPass?", 12);
             title.Font = new Font("Segoe UI Semibold", 11f);
             layout.Controls.Add(title);
-            layout.Controls.Add(NewLabel("Only continue if you started this yourself on " + q.RpId + ". Enter your PlugPass PIN:", 8));
+            layout.Controls.Add(NewLabel(forWindow ? "Enter your PlugPass PIN:"
+                : "Only continue if you started this yourself on " + q.RpId + ". Enter your PlugPass PIN:", 8));
 
             _pin = new TextBox();
             _pin.UseSystemPasswordChar = true;
@@ -74,7 +78,8 @@ namespace PlugPass
             buttons.Padding = Padding.Empty;
             Button cancel = NewButton("Cancel", Decision.Cancel);
             Button other = NewButton("Use another key", Decision.Fallback);
-            Button allow = NewButton(q.IsCreate ? "Add" : "Sign in", Decision.Allow);
+            Button allow = NewButton(forWindow ? "Open" : q.IsCreate ? "Add" : "Sign in", Decision.Allow);
+            other.Visible = !forWindow;
             SameWidth(allow, other, cancel);
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(other);
@@ -260,6 +265,24 @@ namespace PlugPass
             MessageBox.Show(message, "PlugPass", MessageBoxButtons.OK, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly);
         }
+
+        public PassphraseAnswer AskPassphrase(PassphraseQuestion q)
+        {
+            using (PassphraseForm f = new PassphraseForm(q))
+            {
+                f.ShowDialog();
+                PassphraseAnswer a = new PassphraseAnswer();
+                a.Decision = f.Accepted ? Decision.Allow : Decision.Cancel;
+                a.Passphrase = f.Accepted ? f.Typed : null;
+                return a;
+            }
+        }
+
+        public bool Confirm(string message)
+        {
+            return MessageBox.Show(message, "PlugPass", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly) == DialogResult.Yes;
+        }
     }
 
 #if TESTHOOKS
@@ -307,6 +330,31 @@ namespace PlugPass
         {
             Console.Error.WriteLine("tell:" + message);
         }
+
+        // PLUGPASS_TEST_PASSPHRASE holds the passphrases to type, in order, separated by '|'.
+        public PassphraseAnswer AskPassphrase(PassphraseQuestion q)
+        {
+            Console.Error.WriteLine("passphrase:" + q.Host + ":wait=" + q.WaitSeconds + (q.Error == null ? "" : ":" + q.Error));
+            if (_passphrases == null)
+            {
+                string all = Environment.GetEnvironmentVariable("PLUGPASS_TEST_PASSPHRASE");
+                _passphrases = string.IsNullOrEmpty(all) ? new string[0] : all.Split('|');
+            }
+            PassphraseAnswer a = new PassphraseAnswer();
+            a.Decision = _nextPassphrase < _passphrases.Length ? Decision.Allow : Decision.Cancel;
+            a.Passphrase = _nextPassphrase < _passphrases.Length ? _passphrases[_nextPassphrase++] : null;
+            return a;
+        }
+
+        // PLUGPASS_TEST_CONFIRM=no answers no; anything else yes.
+        public bool Confirm(string message)
+        {
+            Console.Error.WriteLine("confirm:" + message);
+            return Environment.GetEnvironmentVariable("PLUGPASS_TEST_CONFIRM") != "no";
+        }
+
+        private string[] _passphrases;
+        private int _nextPassphrase;
     }
 #endif
 }

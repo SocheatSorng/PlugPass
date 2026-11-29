@@ -88,6 +88,36 @@ namespace PlugPass
             return fallback;
         }
 
+        // The drive root holding the saved logins: the key drive (FindKeyRoot) when there is one,
+        // otherwise a drive with only a vault (its key was erased). Null when neither is plugged in.
+        internal static string FindVaultRoot(string[] args)
+        {
+#if TESTHOOKS
+            string keyDir = Option(args, "--key-dir");
+            if (keyDir != null)
+            {
+                return KeyFile.Exists(keyDir) || Vault.Exists(keyDir) ? keyDir : null;
+            }
+            if (Array.IndexOf(args, "--no-drive-scan") >= 0)
+            {
+                return null;
+            }
+#endif
+            string key = FindKeyRoot(args);
+            if (key != null)
+            {
+                return key;
+            }
+            foreach (string root in RemovableRoots())
+            {
+                if (Vault.Exists(root))
+                {
+                    return root;
+                }
+            }
+            return null;
+        }
+
         // A drive root given on the command line: the real build accepts only removable drives.
         internal static bool IsAllowedTarget(string path)
         {

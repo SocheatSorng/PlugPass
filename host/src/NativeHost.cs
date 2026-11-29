@@ -17,7 +17,7 @@ namespace PlugPass
             Stream input = Console.OpenStandardInput();
             Stream output = Console.OpenStandardOutput();
             // Lives as long as this port; forgotten on exit.
-            LoginSession logins = new LoginSession(delegate { return Drives.FindKeyRoot(args); }, SessionLockCheck(args));
+            LoginSession logins = new LoginSession(delegate { return Drives.FindVaultRoot(args); }, SessionLockCheck(args));
 #if TESTHOOKS
             SessionEvents.TestRefuseRegistration = Array.IndexOf(args, "--test-no-session-events") >= 0;
 #endif

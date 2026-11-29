@@ -1,5 +1,6 @@
-// Saved logins in the helper app (phase 6 spike): one long-running native host per browser port,
-// unlocked once with the drive's PIN, serving logins only to their exact origin. Runs
+// Saved logins in the helper app: one long-running native host per browser port, serving logins
+// from the vault on the drive (phase 7) only to their exact origin. It unlocks once: with the drive's
+// PIN on the PC that set it up, otherwise with the vault passphrase in the helper's own window. Runs
 // bin\test\PlugPass.exe as Chrome does, with a folder as the drive and PLUGPASS_HOME as this PC.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -23,12 +24,13 @@ const drive = join(out, "drive");
 const EXT = "chrome-extension://amppkfbnjicgeeakigkmafdllhknaigl/";
 const PIN = "correct-horse-1";
 const SITE = "https://example.com";
-const storePath = join(home, "spike-logins.bin");
+const PASS = "logins test passphrase";
+const otherPc = join(out, "other-pc-home");
 
-function cli(args, lines = []) {
+function cli(args, lines = [], pcHome = home) {
   const r = spawnSync(exe, args, {
     input: lines.map((l) => `${l}\r\n`).join(""),
-    env: { ...process.env, PLUGPASS_HOME: home },
+    env: { ...process.env, PLUGPASS_HOME: pcHome },
     timeout: 60000,
   });
   return { code: r.status, out: r.stdout.toString(), err: r.stderr.toString() };
@@ -42,12 +44,28 @@ function frame(obj) {
 }
 
 // Sends several messages on one "port" (one helper process). Returns every reply and the
-// pin:/tell: lines the scripted prompt logged.
-function session(requests, { pins = [PIN], root = drive, decision = "--auto-approve" } = {}) {
+// pin:/passphrase:/confirm:/tell: lines the scripted prompt logged.
+function session(
+  requests,
+  {
+    pins = [PIN],
+    root = drive,
+    decision = "--auto-approve",
+    pcHome = home,
+    passphrases = [],
+    env = {},
+  } = {},
+) {
   const args = [EXT, decision, "--no-drive-scan", ...(root ? ["--key-dir", root] : [])];
   const r = spawnSync(exe, args, {
     input: Buffer.concat(requests.map(frame)),
-    env: { ...process.env, PLUGPASS_HOME: home, PLUGPASS_TEST_PIN: pins.join("|") },
+    env: {
+      ...process.env,
+      PLUGPASS_HOME: pcHome,
+      PLUGPASS_TEST_PIN: pins.join("|"),
+      PLUGPASS_TEST_PASSPHRASE: passphrases.join("|"),
+      ...env,
+    },
     timeout: 60000,
   });
   const replies = [];
@@ -60,16 +78,17 @@ function session(requests, { pins = [PIN], root = drive, decision = "--auto-appr
   const log = r.stderr
     .toString()
     .split(/\r?\n/)
-    .filter((l) => /^(pin|tell):/.test(l));
+    .filter((l) => /^(pin|passphrase|confirm|tell):/.test(l));
   return { replies, log, stdout: r.stdout, code: r.status };
 }
 
 const pinAsks = (log) => log.filter((l) => l.startsWith("pin:")).length;
+const passphraseAsks = (log) => log.filter((l) => l.startsWith("passphrase:"));
 const list = (origin = SITE, seq = 1) => ({ type: "logins.list", origin, seq });
 const fill = (login, origin = SITE, seq = 2) => ({ type: "logins.fill", origin, login, seq });
 
-function addLogin(origin, username, password) {
-  const r = cli(["spike-add-login", "--stdin"], [origin, username, password]);
+function addLogin(origin, username, password, root = drive) {
+  const r = cli(["vault-add", root], [`pin:${PIN}`, origin, username, password]);
   assert.equal(r.code, 0, r.err);
   assert.ok(!r.out.includes(password) && !r.err.includes(password), "password printed");
 }
@@ -81,6 +100,8 @@ before(() => {
   mkdirSync(home, { recursive: true });
   const r = cli(["create-key", drive], [PIN, PIN]);
   assert.equal(r.code, 0, r.err);
+  const v = cli(["vault-create", drive], [PIN, PASS]);
+  assert.equal(v.code, 0, v.err);
   addLogin(SITE, "alice@example.com", "alice-pass-1");
   addLogin(SITE, "bob", "bob-pass-2");
   addLogin("https://other.example", "carol", "carol-pass-3");
@@ -212,36 +233,6 @@ test("unknown login types are refused", () => {
   const { replies } = session([{ type: "logins.export", origin: SITE, seq: 1 }]);
   assert.equal(replies[0].status, "error");
   assert.equal(replies[0].name, "NotSupportedError");
-});
-
-test("spike store: passwords are not readable in the file; re-adding replaces", () => {
-  const raw = readFileSync(storePath);
-  for (const secret of ["alice-pass-1", "bob-pass-2", "carol"]) {
-    assert.ok(!raw.includes(Buffer.from(secret, "utf8")), `${secret} readable`);
-    assert.ok(!raw.includes(Buffer.from(secret, "utf16le")), `${secret} readable (UTF-16)`);
-  }
-  addLogin(SITE, "bob", "bob-new-pass");
-  const { replies } = session([list()]);
-  const bob = replies[0].accounts.filter((a) => a.username === "bob");
-  assert.equal(bob.length, 1);
-  const filled = session([fill(bob[0].id)]).replies[0];
-  assert.equal(filled.password, "bob-new-pass");
-  assert.deepEqual(
-    readdirSync(home).filter((f) => f.startsWith("spike-logins")),
-    ["spike-logins.bin"],
-  );
-});
-
-test("spike-add-login refuses bad origins and empty fields", () => {
-  for (const lines of [
-    ["http://example.com", "u", "p"],
-    ["https://example.com/login", "u", "p"],
-    [SITE, "", "p"],
-    [SITE, "u", ""],
-  ]) {
-    const r = cli(["spike-add-login", "--stdin"], lines);
-    assert.notEqual(r.code, 0, lines.join(" "));
-  }
 });
 
 // A live port: requests are answered one at a time, so the test can change the world in between.
@@ -436,10 +427,21 @@ test("nothing unlocked is written to disk", async () => {
   }
 });
 
-test("no saved login for a site: an empty list, and no PIN window", () => {
-  const { replies, log } = session([list("https://nothing-saved.example")]);
+test("a drive without saved logins: an empty list, and no PIN window", () => {
+  const root = join(out, "drive-no-vault");
+  mkdirSync(root, { recursive: true });
+  assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  const { replies, log } = session([list(), fill("anything")], { root });
   assert.deepEqual(replies[0].accounts, []);
+  assert.equal(replies[1].name, "NotFoundError");
   assert.equal(pinAsks(log), 0);
+});
+
+test("once unlocked, a site with nothing saved answers without another PIN", () => {
+  const { replies, log } = session([list(), list("https://nothing-saved.example")]);
+  assert.equal(replies[0].accounts.length, 2);
+  assert.deepEqual(replies[1].accounts, []);
+  assert.equal(pinAsks(log), 1);
 });
 
 test("a locked PC is checked on every reply, not only by the 1-second watcher", async () => {
@@ -460,6 +462,7 @@ test("the key file is read only after the key lock: a PIN changed meanwhile isn'
   const root = join(out, "drive-race");
   mkdirSync(root, { recursive: true });
   assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  assert.equal(cli(["vault-create", root], [PIN, PASS]).code, 0);
   const NEW = "new-pin-2468";
   // Another PlugPass window holds the key lock for 3 s, then changes the PIN.
   const changing = spawn(exe, ["change-pin", root], {
@@ -479,10 +482,89 @@ test("the key file is read only after the key lock: a PIN changed meanwhile isn'
   assert.equal(check.code, 0, check.err);
 });
 
-test("release guard: the spike store must be gone before the version moves past 0.3", () => {
-  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  const spike = new URL("../host/src/SpikeLogins.cs", import.meta.url);
-  if (existsSync(spike)) {
-    assert.match(pkg.version, /^0\.3\./, "phase 7 must replace SpikeLogins.cs before a release");
+test("the phase 6 spike store and its command are gone", () => {
+  for (const f of ["SpikeLogins.cs", "SpikeAddLoginForm.cs"]) {
+    assert.ok(!existsSync(new URL(`../host/src/${f}`, import.meta.url)), f);
   }
+  assert.equal(cli(["spike-add-login", "--stdin"], [SITE, "u", "pw-x"]).code, 2);
+});
+
+test("another PC: the passphrase window opens the vault, never the PIN", () => {
+  mkdirSync(otherPc, { recursive: true });
+  const id = session([list()]).replies[0].accounts.find((a) => a.username === "bob").id;
+  const { replies, log } = session([list(), fill(id)], { pcHome: otherPc, passphrases: [PASS] });
+  assert.equal(pinAsks(log), 0);
+  assert.deepEqual(passphraseAsks(log), ["passphrase:example.com:wait=0"]);
+  assert.equal(replies[0].accounts.length, 2);
+  assert.equal(replies[1].password, "bob-pass-2");
+  const cancelled = session([list()], { pcHome: otherPc, passphrases: [] });
+  assert.equal(cancelled.replies[0].status, "error");
+  assert.equal(cancelled.replies[0].accounts, undefined);
+});
+
+test("wrong passphrases wait longer each time (1, 2, 4 s ...), and the right one still opens", () => {
+  mkdirSync(otherPc, { recursive: true });
+  const unit = 300; // the test build's "second" for the back-off
+  const started = Date.now();
+  const { replies, log } = session([list()], {
+    pcHome: otherPc,
+    passphrases: ["wrong passphrase 1", "wrong passphrase 2", "wrong passphrase 3", PASS],
+    env: { PLUGPASS_TEST_BACKOFF_MS: String(unit) },
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(replies[0].accounts.length, 2);
+  const asks = passphraseAsks(log);
+  assert.deepEqual(
+    asks.map((l) => l.split(":")[2]),
+    ["wait=0", "wait=1", "wait=2", "wait=4"],
+  );
+  assert.ok(
+    asks.slice(1).every((l) => /doesn't open/.test(l)),
+    asks.join("\n"),
+  );
+  assert.ok(elapsed >= (1 + 2 + 4) * unit, `only ${elapsed} ms`);
+});
+
+test("the back-off grows to 30 seconds and stays there", () => {
+  mkdirSync(otherPc, { recursive: true });
+  const { log } = session([list()], {
+    pcHome: otherPc,
+    passphrases: Array.from({ length: 8 }, (_, i) => `wrong passphrase ${i}`),
+    env: { PLUGPASS_TEST_BACKOFF_MS: "5" },
+  });
+  assert.deepEqual(
+    passphraseAsks(log).map((l) => Number(l.split(":")[2].slice(5))),
+    [0, 1, 2, 4, 8, 16, 30, 30, 30], // the 9th ask is cancelled (no more passphrases)
+  );
+});
+
+test("after the key file is erased the passphrase opens the vault; a new key can be linked", () => {
+  const root = join(out, "drive-wiped");
+  mkdirSync(root, { recursive: true });
+  assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  assert.equal(cli(["vault-create", root], [PIN, PASS]).code, 0);
+  addLogin(SITE, "dave", "dave-pass-4", root);
+  for (let i = 1; i <= 8; i++) cli(["unlock-check", root], [`wrong-pin-${i}`]);
+  assert.ok(!existsSync(join(root, "PlugPass", "plugpass.ppkey")), "key erased");
+
+  const wiped = session([list()], { root, passphrases: [PASS] });
+  assert.equal(pinAsks(wiped.log), 0);
+  assert.equal(passphraseAsks(wiped.log).length, 1);
+  assert.deepEqual(
+    wiped.replies[0].accounts.map((a) => a.username),
+    ["dave"],
+  );
+
+  // A new key on the drive: its PIN opens the key, the passphrase the vault, then PlugPass offers
+  // to link them; afterwards the PIN alone is enough.
+  const PIN2 = "new-pin-after-wipe";
+  assert.equal(cli(["create-key", root], [PIN2, PIN2]).code, 0);
+  const relink = session([list()], { root, pins: [PIN2], passphrases: [PASS] });
+  assert.equal(pinAsks(relink.log), 1);
+  assert.equal(passphraseAsks(relink.log).length, 1);
+  assert.equal(relink.log.filter((l) => l.startsWith("confirm:")).length, 1);
+  assert.equal(relink.replies[0].accounts.length, 1);
+  const after = session([list()], { root, pins: [PIN2] });
+  assert.equal(passphraseAsks(after.log).length, 0);
+  assert.equal(after.replies[0].accounts.length, 1);
 });
