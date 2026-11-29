@@ -77,28 +77,28 @@ test("common passwords are refused, also with spaces, case or a few characters a
   assert.match(check(`${long[0]}`)[0], /most common/);
 });
 
-test("Suggest: four random words from the list, about 41 bits, accepted by the rules", () => {
+test("Suggest: five random words from the list, about 52 bits, accepted by the rules", () => {
   const r = spawnSync(exe, ["passphrase-suggest", "300"], { timeout: 60000 });
   assert.equal(r.status, 0, r.stderr.toString());
   const lines = r.stdout.toString().trim().split(/\r?\n/);
   const [, bits, , count] = lines[0].split(" ");
   assert.equal(Number(count), words.length);
-  assert.ok(Number(bits) > 41 && Number(bits) < 42, bits);
+  assert.ok(Number(bits) > 51 && Number(bits) < 52, bits);
   const suggestions = lines.slice(1);
   assert.equal(suggestions.length, 300);
   const set = new Set(words);
   const seen = new Map();
   for (const s of suggestions) {
     const parts = s.split("-");
-    assert.equal(parts.length, 4, s);
+    assert.equal(parts.length, 5, s);
     for (const p of parts) {
       assert.ok(set.has(p), `${p} not in the list`);
       seen.set(p, (seen.get(p) ?? 0) + 1);
     }
   }
   assert.equal(new Set(suggestions).size, suggestions.length, "a repeated suggestion");
-  // 1200 draws from 1295 words: a fair generator uses most of the list and repeats no word often.
-  assert.ok(seen.size > 700, `only ${seen.size} different words`);
+  // 1500 draws from 1295 words: a fair generator uses most of the list and repeats no word often.
+  assert.ok(seen.size > 750, `only ${seen.size} different words`);
   assert.ok(Math.max(...seen.values()) < 10, "one word far too often");
   assert.ok(check(...suggestions.slice(0, 50)).every((x) => x === "ok"));
 });

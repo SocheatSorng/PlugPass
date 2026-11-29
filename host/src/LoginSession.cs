@@ -30,6 +30,8 @@ namespace PlugPass
         private Vault _vault;    // unlocked; null = locked
         private string _root;    // the drive it came from
         private byte[] _keyId;   // the key file on that drive at unlock (null: none)
+        private byte[] _tag;     // which vault file it was (Vault.HeaderTag)
+        private IPinPrompt _prompt; // the last prompt used, so a lock can close its open window
         private Timer _watch;
         private SessionEvents _events;
         private int _locks; // how many times Lock() ran; guarded by _sync
@@ -47,6 +49,7 @@ namespace PlugPass
         // instead of kept (EnsureUnlocked).
         internal void Lock()
         {
+            IPinPrompt prompt;
             lock (_sync)
             {
                 if (_vault != null)
@@ -56,7 +59,13 @@ namespace PlugPass
                 _vault = null;
                 _root = null;
                 _keyId = null;
+                _tag = null;
                 _locks++;
+                prompt = _prompt;
+            }
+            if (prompt != null)
+            {
+                prompt.CloseOpenWindow(); // a PIN or passphrase window left open over the lock screen
             }
         }
 
@@ -130,6 +139,7 @@ namespace PlugPass
         {
             string root;
             byte[] keyId;
+            byte[] tag;
             lock (_sync)
             {
                 if (_vault == null)
@@ -138,6 +148,7 @@ namespace PlugPass
                 }
                 root = _root;
                 keyId = _keyId;
+                tag = _tag;
             }
             // Without Windows' lock notices a short lock could go unseen: then never stay unlocked.
             if (_events == null || !_events.Registered)
@@ -153,7 +164,9 @@ namespace PlugPass
                 }
                 KeyFile kf = KeyFile.Open(now);
                 bool sameKey = keyId == null ? kf == null : kf != null && Bytes.FixedTimeEquals(kf.KeyId, keyId);
-                return sameKey && !_isSessionLocked();
+                // The same vault file too (a vault-only drive swapped in at the same letter isn't).
+                bool sameVault = tag != null && Bytes.FixedTimeEquals(Vault.HeaderTag(now), tag);
+                return sameKey && sameVault && !_isSessionLocked();
             }
             catch (Exception)
             {
@@ -163,6 +176,10 @@ namespace PlugPass
 
         internal Dictionary<string, object> Handle(Dictionary<string, object> req, IPinPrompt prompt)
         {
+            lock (_sync)
+            {
+                _prompt = prompt;
+            }
             Dictionary<string, object> reply = HandleInner(req, prompt);
             object seq;
             if (req.TryGetValue("seq", out seq) && seq is int)
@@ -213,6 +230,13 @@ namespace PlugPass
                 Lock();
                 return Error("NotAllowedError", "The PlugPass drive was removed or the PC was locked.");
             }
+            // The Saved logins window may have changed or deleted logins since the unlock: re-read.
+            string stale = Refresh();
+            if (stale != null)
+            {
+                Lock();
+                return Error("NotReadableError", stale);
+            }
             List<LoginEntry> logins = ForOrigin(origin); // this origin's logins only
             if (logins == null)
             {
@@ -235,6 +259,41 @@ namespace PlugPass
             }
             return Error("NotFoundError", "No saved login for this site.");
         }
+
+        // Re-reads the unlocked vault from the drive, holding KeyLock. Null, or why it failed.
+        private string Refresh()
+        {
+            using (KeyLock held = KeyLock.Acquire(RefreshLockMs))
+            {
+                if (held == null)
+                {
+                    return "Another PlugPass window is busy with the saved logins. Try again.";
+                }
+                lock (_sync)
+                {
+                    if (_vault == null)
+                    {
+                        return "The PlugPass drive was removed or the PC was locked.";
+                    }
+                    try
+                    {
+                        _vault.Refresh();
+                        _tag = Vault.HeaderTag(_root);
+                        return null;
+                    }
+                    catch (IOException ex)
+                    {
+                        return ex.Message;
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        return ex.Message;
+                    }
+                }
+            }
+        }
+
+        private const int RefreshLockMs = 15 * 1000;
 
         // The unlocked vault's logins for exactly this origin; null when locked meanwhile.
         private List<LoginEntry> ForOrigin(string origin)
@@ -335,6 +394,7 @@ namespace PlugPass
                     _vault = vault;
                     _root = root;
                     _keyId = keyId;
+                    _tag = Vault.HeaderTag(root);
                 }
             }
             return null;

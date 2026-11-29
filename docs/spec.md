@@ -79,7 +79,7 @@ once; several show a list. After a manual sign-in, PlugPass offers to save (or u
 
 - **Works on any PC with PlugPass installed** (decided 2026-11-28). The vault doesn't depend on this
   PC's `pcSecret`, so it needs its own strong secret: a **passphrase**, set when the vault is created,
-  minimum 12 characters (PlugPass suggests four random words), checked against a list of common
+  minimum 12 characters (PlugPass suggests five random words), checked against a list of common
   passwords.
 - The entries are encrypted under a random 32-byte vault key **V**. The header stores V wrapped twice:
   1. under the passphrase: PBKDF2-SHA256 (600k minimum, salt) → AES-256-CBC + HMAC. Opens the vault on

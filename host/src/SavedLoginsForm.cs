@@ -21,6 +21,7 @@ namespace PlugPass
         private readonly Label _status;
         private readonly Timer _watch;
         private readonly SessionSwitchEventHandler _onSessionSwitch;
+        private bool _lockedOut; // Windows locked or the drive went: the vault key is already gone
 
         internal SavedLoginsForm(string root, Vault vault)
         {
@@ -47,34 +48,56 @@ namespace PlugPass
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            FlowLayoutPanel searchRow = new FlowLayoutPanel();
+            // The search box runs the full width of the list, so both share their left and right edges.
+            TableLayoutPanel searchRow = new TableLayoutPanel();
             searchRow.AutoSize = true;
-            searchRow.WrapContents = false;
+            searchRow.ColumnCount = 2;
+            searchRow.RowCount = 1;
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            searchRow.Dock = DockStyle.Fill;
             searchRow.Margin = new Padding(0, 0, 0, 8);
             Label searchLabel = new Label();
             searchLabel.Text = "Search:";
             searchLabel.AutoSize = true;
             searchLabel.Anchor = AnchorStyles.Left;
-            searchLabel.Margin = new Padding(0, 4, 8, 0);
+            searchLabel.Margin = new Padding(0, 0, 8, 0);
             _search = new TextBox();
-            _search.Width = 260;
+            _search.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             _search.Margin = Padding.Empty;
             _search.TextChanged += delegate { Fill(); };
-            searchRow.Controls.Add(searchLabel);
-            searchRow.Controls.Add(_search);
+            searchRow.Controls.Add(searchLabel, 0, 0);
+            searchRow.Controls.Add(_search, 1, 0);
             layout.Controls.Add(searchRow, 0, 0);
-            layout.SetColumnSpan(searchRow, 2);
 
             _list = new ListView();
             _list.View = View.Details;
             _list.FullRowSelect = true;
             _list.MultiSelect = false;
             _list.HideSelection = false;
+            _list.HeaderStyle = ColumnHeaderStyle.Nonclickable; // the headers don't sort
             _list.Dock = DockStyle.Fill;
             _list.Margin = Padding.Empty;
-            _list.Columns.Add("Site", 240);
-            _list.Columns.Add("Username", 200);
-            _list.Columns.Add("Changed", 100);
+            _list.Columns.Add("Site");
+            _list.Columns.Add("Username");
+            _list.Columns.Add("Changed");
+            _list.Resize += delegate
+            {
+                FitColumns();
+                if (_list.IsHandleCreated)
+                {
+                    // Again once the list has finished resizing: after shrinking, the list keeps a stale
+                    // sideways scroll bar until a column width really changes, hence the nudge.
+                    _list.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!_list.IsDisposed && _list.Columns.Count == 3 && _list.Columns[2].Width > 1)
+                        {
+                            _list.Columns[2].Width -= 1;
+                            FitColumns();
+                        }
+                    });
+                }
+            };
             _list.SelectedIndexChanged += delegate { UpdateButtons(); };
             _list.DoubleClick += delegate { EditSelected(); };
             _list.KeyDown += delegate(object sender, KeyEventArgs e)
@@ -94,7 +117,7 @@ namespace PlugPass
             side.FlowDirection = FlowDirection.TopDown;
             side.AutoSize = true;
             side.WrapContents = false;
-            side.Margin = new Padding(8, 0, 0, 0);
+            side.Margin = new Padding(12, 0, 0, 0);
             Button add = NewButton("Add...");
             add.Click += delegate { AddLogin(); };
             _edit = NewButton("Edit...");
@@ -113,7 +136,7 @@ namespace PlugPass
             _status.Margin = new Padding(0, 12, 0, 0);
             layout.Controls.Add(_status, 0, 2);
             Button close = NewButton("Close");
-            close.Margin = new Padding(8, 8, 0, 0);
+            close.Margin = new Padding(12, 12, 0, 0);
             close.Click += delegate { Close(); };
             layout.Controls.Add(close, 1, 2);
             PinForm.SameWidth(add, _edit, _delete, close);
@@ -127,7 +150,7 @@ namespace PlugPass
                 if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.SessionLogoff
                     || e.Reason == SessionSwitchReason.ConsoleDisconnect || e.Reason == SessionSwitchReason.RemoteDisconnect)
                 {
-                    BeginInvoke((MethodInvoker)delegate { Close(); });
+                    BeginInvoke((MethodInvoker)delegate { LockOut(); });
                 }
             };
             SystemEvents.SessionSwitch += _onSessionSwitch;
@@ -137,7 +160,7 @@ namespace PlugPass
             {
                 if (!Vault.Exists(_root))
                 {
-                    Close();
+                    LockOut();
                 }
             };
             _watch.Start();
@@ -153,9 +176,28 @@ namespace PlugPass
             Shown += delegate { _search.Focus(); };
         }
 
+        // Forgets the vault key straight away and closes the window, also when an edit dialog (maybe
+        // showing a password) or a question is open on top of it: Close alone would wait for those.
+        internal void LockOut()
+        {
+            if (_lockedOut)
+            {
+                return;
+            }
+            _lockedOut = true;
+            _vault.Lock();
+            _list.Items.Clear();
+            _search.Enabled = false;
+            foreach (Form owned in OwnedForms)
+            {
+                owned.Close();
+            }
+            Close();
+        }
+
         private void Fill()
         {
-            if (_vault.Entries == null)
+            if (_lockedOut || _vault.Entries == null)
             {
                 return;
             }
@@ -173,12 +215,38 @@ namespace PlugPass
                 }
             }
             _list.EndUpdate();
+            FitColumns(); // the vertical scroll bar may have come or gone
             int total = _vault.Entries.Count;
             _status.Text = _search.Text.Trim().Length == 0
                 ? total + (total == 1 ? " saved login" : " saved logins")
                 : _list.Items.Count + " of " + total + " shown";
             _status.ForeColor = SystemColors.ControlText;
             UpdateButtons();
+        }
+
+        // Shares the list's width between the columns, so there is no sideways scrolling at any size or
+        // display scale: "Changed" gets what a date needs, Site and Username split the rest. Long
+        // problem messages in the status line wrap under the list instead of running off.
+        private void FitColumns()
+        {
+            if (_status != null) // null while the constructor is still building the window
+            {
+                _status.MaximumSize = new Size(Math.Max(1, _list.Width), 0);
+            }
+            int width = _list.ClientSize.Width;
+            if (width <= 0 || _list.Columns.Count != 3)
+            {
+                return;
+            }
+            int pad = _list.Font.Height;
+            int changed = Math.Max(TextRenderer.MeasureText("Changed", _list.Font).Width,
+                TextRenderer.MeasureText(new DateTime(2026, 12, 28).ToShortDateString(), _list.Font).Width) + pad;
+            int rest = Math.Max(2 * pad, width - changed);
+            int site = rest * 55 / 100;
+            _list.Columns[0].Width = site;
+            _list.Columns[1].Width = rest - site;
+            // A hair less than the full width: exactly full can bring a sideways scroll bar.
+            _list.Columns[2].Width = Math.Max(pad, width - rest - 2);
         }
 
         private void UpdateButtons()
@@ -214,7 +282,7 @@ namespace PlugPass
         {
             using (LoginEditForm f = new LoginEditForm(null))
             {
-                if (f.ShowDialog(this) == DialogResult.OK)
+                if (f.ShowDialog(this) == DialogResult.OK && !AfterDialogLockedOut())
                 {
                     Change(delegate { _vault.Add(f.Origin, f.Username, f.Password); return null; });
                 }
@@ -230,7 +298,10 @@ namespace PlugPass
             }
             using (LoginEditForm f = new LoginEditForm(e))
             {
-                if (f.ShowDialog(this) == DialogResult.OK)
+#if TESTHOOKS
+                TestEditOpened(f);
+#endif
+                if (f.ShowDialog(this) == DialogResult.OK && !AfterDialogLockedOut())
                 {
                     string id = e.Id;
                     Change(delegate
@@ -250,7 +321,7 @@ namespace PlugPass
             }
             if (MessageBox.Show(this, "Delete the login for " + e.Username + " on " + VaultSetup.SiteName(e.Origin) + "?\n\n"
                     + "This can't be undone.", "PlugPass", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes || AfterDialogLockedOut())
             {
                 return;
             }
@@ -258,9 +329,23 @@ namespace PlugPass
             Change(delegate { return _vault.Remove(id) ? null : "That login was deleted meanwhile."; });
         }
 
+        // After a dialog: true (and the window closes) when a lock happened while it was open.
+        private bool AfterDialogLockedOut()
+        {
+            if (_lockedOut)
+            {
+                Close();
+            }
+            return _lockedOut;
+        }
+
         // Runs one change while holding KeyLock and shows what happened.
         private void Change(Func<string> change)
         {
+            if (_lockedOut || _vault.Entries == null)
+            {
+                return;
+            }
             string problem;
             try
             {
@@ -282,6 +367,10 @@ namespace PlugPass
             {
                 problem = "Couldn't save to the drive: " + ex.Message;
             }
+            catch (InvalidOperationException)
+            {
+                problem = "The saved logins were closed (the PC was locked or the drive removed).";
+            }
             finally
             {
                 Cursor = Cursors.Default;
@@ -293,6 +382,39 @@ namespace PlugPass
                 _status.ForeColor = Color.FromArgb(196, 43, 28);
             }
         }
+
+#if TESTHOOKS
+        // Test build only (vault-window-lock-test): when the edit dialog opens, lock out from
+        // another thread, as Windows' lock notice does.
+        internal bool TestLockWhileEditing;
+        internal bool TestEditWasOpen;
+
+        private void TestEditOpened(LoginEditForm f)
+        {
+            if (!TestLockWhileEditing)
+            {
+                return;
+            }
+            f.Shown += delegate
+            {
+                TestEditWasOpen = true;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    System.Threading.Thread.Sleep(300);
+                    BeginInvoke((MethodInvoker)delegate { LockOut(); });
+                });
+            };
+        }
+
+        internal void TestEditFirst()
+        {
+            if (_list.Items.Count > 0)
+            {
+                _list.Items[0].Selected = true;
+                EditSelected();
+            }
+        }
+#endif
 
         private static string ShortDate(string iso)
         {
@@ -320,6 +442,7 @@ namespace PlugPass
         private readonly TextBox _user;
         private readonly TextBox _password;
         private readonly Label _message;
+        private const int BoxWidth = 380; // the text boxes, and the hint and problem lines under them
 
         internal LoginEditForm(LoginEntry e)
         {
@@ -344,6 +467,15 @@ namespace PlugPass
             _site = NewBox(Vault.MaxField);
             _site.Text = e == null ? "https://" : e.Origin;
             layout.Controls.Add(_site);
+
+            // The hint sits right under the box it explains, on the boxes' left edge.
+            layout.Controls.Add(new Label { AutoSize = true, Margin = Padding.Empty });
+            Label hint = NewLabel("The website this login is for, like https://github.com (https only).");
+            hint.ForeColor = SystemColors.GrayText;
+            hint.MaximumSize = new Size(BoxWidth, 0);
+            hint.Margin = new Padding(0, 0, 0, 12);
+            layout.Controls.Add(hint);
+
             layout.Controls.Add(NewLabel("Username:"));
             _user = NewBox(Vault.MaxField);
             _user.Text = e == null ? "" : e.Username;
@@ -362,22 +494,19 @@ namespace PlugPass
             show.CheckedChanged += delegate { _password.UseSystemPasswordChar = !show.Checked; };
             layout.Controls.Add(show);
 
-            Label hint = NewLabel("The site is the address PlugPass fills on, like https://github.com. "
-                + "It must start with https:// and has no path.");
-            hint.ForeColor = SystemColors.GrayText;
-            layout.Controls.Add(hint);
-            layout.SetColumnSpan(hint, 2);
-
+            // Problems show on the boxes' left edge too; the empty line keeps the window from jumping.
+            layout.Controls.Add(new Label { AutoSize = true, Margin = Padding.Empty });
             _message = NewLabel("");
             _message.ForeColor = Color.FromArgb(196, 43, 28);
+            _message.MaximumSize = new Size(BoxWidth, 0);
+            _message.Margin = new Padding(0, 4, 0, 0);
             layout.Controls.Add(_message);
-            layout.SetColumnSpan(_message, 2);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.AutoSize = true;
             buttons.FlowDirection = FlowDirection.RightToLeft;
             buttons.Dock = DockStyle.Fill;
-            buttons.Margin = new Padding(0, 8, 0, 0);
+            buttons.Margin = new Padding(0, 12, 0, 0);
             Button cancel = NewButton("Cancel");
             cancel.Click += delegate { Close(); };
             Button save = NewButton("Save");
@@ -400,6 +529,7 @@ namespace PlugPass
                 }
                 else
                 {
+                    _site.Select(0, 0); // show the start of a long site, not its end
                     _password.Focus();
                 }
             };
@@ -445,7 +575,7 @@ namespace PlugPass
         {
             TextBox t = new TextBox();
             t.MaxLength = maxLength;
-            t.Width = 300;
+            t.Width = BoxWidth;
             t.Margin = new Padding(0, 0, 0, 8);
             return t;
         }

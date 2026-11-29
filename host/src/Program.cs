@@ -138,6 +138,15 @@ namespace PlugPass
             {
                 return Locked(delegate { return UnlockCheck(args[1]); });
             }
+            if (args.Length == 1 && args[0] == "clipboard-formats")
+            {
+                // The formats Copy puts on the clipboard (built only, the clipboard isn't touched).
+                foreach (string format in ClipboardGuard.PrivateText("x").GetFormats(false))
+                {
+                    Console.WriteLine(format);
+                }
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "site-normalize")
             {
                 // stdin: one typed site per line; prints the origin the Saved logins window would save.
@@ -457,7 +466,7 @@ namespace PlugPass
         private static readonly string[] VaultCommands =
         {
             "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete", "vault-passphrase", "vault-link",
-            "vault-search", "vault-import-spike",
+            "vault-search", "vault-import-spike", "vault-window-lock-test",
         };
 
         // Test build only (the Saved logins window replaces these in task 6). Secrets come on stdin,
@@ -473,6 +482,7 @@ namespace PlugPass
         //   vault-link <dir>         open, PIN of the drive's current key
         //   vault-search <dir>       open, query          prints the matches like vault-list
         //   vault-import-spike <dir> open                 moves the phase 6 test logins in
+        //   vault-window-lock-test <dir> open             Saved logins window: lock while editing
         private static int VaultCommand(string command, string root)
         {
             if (command == "vault-create")
@@ -509,6 +519,10 @@ namespace PlugPass
                 if (command == "vault-search")
                 {
                     return PrintEntries(VaultSetup.Search(vault.Entries, StdIn.ReadLine()));
+                }
+                if (command == "vault-window-lock-test")
+                {
+                    return WindowLockTest(root, vault);
                 }
                 // Lets tests keep the vault open (outside the key lock) before writing, like a Saved
                 // logins window left open while another process saves.
@@ -634,6 +648,30 @@ namespace PlugPass
             {
                 stdout.Write(json, 0, json.Length); // UTF-8, not the console's code page
             }
+            return 0;
+        }
+
+        // Shows the Saved logins window off-screen, opens the edit dialog on the first login, and
+        // lets Windows' lock notice "happen" while it is open (SavedLoginsForm.LockOut from another
+        // thread). Prints whether the dialog was open, and whether everything closed and the vault
+        // key was cleared.
+        private static int WindowLockTest(string root, Vault vault)
+        {
+            System.Windows.Forms.Application.EnableVisualStyles();
+            SavedLoginsForm f = new SavedLoginsForm(root, vault);
+            f.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+            f.Location = new System.Drawing.Point(-4000, -4000);
+            f.ShowInTaskbar = false;
+            f.TestLockWhileEditing = true;
+            f.Shown += delegate { f.BeginInvoke((System.Windows.Forms.MethodInvoker)delegate { f.TestEditFirst(); }); };
+            System.Windows.Forms.Timer giveUp = new System.Windows.Forms.Timer();
+            giveUp.Interval = 15000;
+            giveUp.Tick += delegate { Console.WriteLine("timeout"); Environment.Exit(9); };
+            giveUp.Start();
+            System.Windows.Forms.Application.Run(f);
+            giveUp.Stop();
+            Console.WriteLine("edit-open " + f.TestEditWasOpen + " vault-locked " + (vault.Entries == null)
+                + " windows-left " + System.Windows.Forms.Application.OpenForms.Count);
             return 0;
         }
 

@@ -1,6 +1,6 @@
 # Phase 7 plan: the vault on the drive
 
-Status: building (owner's OK 2026-11-28). Done: tasks 1-3 and checkpoint A; next: task 4.
+Status: built and reviewed (owner's OK 2026-11-28). Done: tasks 1-6 and checkpoints A and B; next: task 7, the owner's test with [phase7-manual-test.md](phase7-manual-test.md).
 Spec: [spec.md](spec.md) section 3 ("Vault on the drive", "Managing logins"), phase 7. Builds on
 phase 6 ([phase6-plan.md](phase6-plan.md)), whose fill, account list, session and lock handling stay
 as they are; only where the logins come from changes.
@@ -128,7 +128,7 @@ rename fails. Left as is: the read-back may come from Windows' cache (a weaker c
 `KeyLock` is `Local\` (one Windows session), which is fine for one user's helper and window.
 
 ### Task 4: passphrase rules and suggestion
-12+ characters, checked against a list of common passwords (decision 1); "Suggest" makes four random
+12+ characters, checked against a list of common passwords (decision 1); "Suggest" makes five random
 words with the system's secure random generator.
 - Accept: tests for too short, common, repeated characters, and suggestion entropy/format.
 - Files: `host/src/Passphrase.cs` (new), a word list and common-password list under `host/data/`,
@@ -164,6 +164,33 @@ The setup window gets a **Saved logins…** button.
 ### Checkpoint B: ready for the owner's test
 Lint, build, all tests; security review of tasks 4-6 (PIN and passphrase handling, native host); UI
 pass; `docs/phase7-manual-test.md`.
+
+**Done 2026-11-29.** Tasks 4-6 as planned, with these notes:
+- Tests went into `tests/passphrase.test.js`, `tests/logins.test.js` and `tests/saved-logins.test.js`
+  (not `vault.test.js`).
+- The lists: SecLists' file has 10,001 entries; the EFF list loses `yo-yo` (it has the separator,
+  and `yoyo` is already there), so 1,295 words.
+- With a vault on the drive, clicking the PlugPass icon on a site with nothing saved asks for the PIN
+  first: which sites the vault holds is only known once it is unlocked. A drive without a vault still
+  answers "nothing saved" without a PIN window (and the icon only reacts to a real click).
+- The unlock logic is shared by the helper and the Saved logins window (`VaultUnlock.cs`); the logic
+  behind the windows is in `VaultSetup.cs`, driven by test-build commands.
+
+Security review (security-auditor): no must-fix; all should-fix items and nits fixed with tests:
+1. Locking Windows (or pulling the drive) while an edit dialog was open didn't close the Saved logins
+   window or clear the vault key → `LockOut` clears it at once and closes open dialogs.
+2. Suggest had ~41 bits (four words) → **five words, ~52 bits** (a copied drive is attacked offline).
+3. The passphrase copy could stay in Windows clipboard history / cloud clipboard → the copy carries
+   the "exclude from history, cloud and monitors" formats; a busy clipboard is retried; cleared on lock.
+4. The browser kept using logins changed or deleted in the window → the helper re-reads the vault
+   on every list and fill.
+Nits: a different vault file swapped in at the same drive letter forgets the unlock; a lock closes an
+open PIN or passphrase window; the passphrase window names the drive and says to continue only after
+your own click; the relink question names the key and defaults to No; the test build's back-off unit
+is at least 1 ms.
+
+UI pass (winforms-ui-designer): passphrase window, create-vault windows and Saved logins windows at
+scale 1.0, 1.5 and 2.0; harness scripts in `tools/ui-harness/`.
 
 ### Task 7: owner's real test (you, with my steps)
 On your real drive and normal browser profile, after reinstalling:

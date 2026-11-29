@@ -40,8 +40,12 @@ namespace PlugPass
             Label title = NewLabel(q.Host == null ? "Open your saved logins?" : "Open your saved logins for " + q.Host + "?", 12);
             title.Font = new Font("Segoe UI Semibold", 11f);
             layout.Controls.Add(title);
-            layout.Controls.Add(NewLabel("This PC can't use your PlugPass PIN for the saved logins on this drive "
-                + "(it was set up on another PC, or its key was erased). Enter the vault passphrase:", 8));
+            string drive = string.IsNullOrEmpty(q.Drive) ? "this drive" : "drive " + q.Drive.TrimEnd('\\');
+            // Why, then the safety check on its own line so it isn't lost, then the field's own label.
+            layout.Controls.Add(NewLabel("This PC can't use your PlugPass PIN for the saved logins on " + drive
+                + " (it was set up on another PC, or its key was erased).", 8));
+            layout.Controls.Add(NewLabel("Only continue if you clicked PlugPass yourself.", 16));
+            layout.Controls.Add(NewLabel("Enter the vault passphrase:", 4));
 
             _passphrase = new TextBox();
             _passphrase.UseSystemPasswordChar = true;

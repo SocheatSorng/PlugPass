@@ -23,6 +23,9 @@ After every code change: run lint, build and tests, and report the results.
 - `credprov/` (phase 4): C++ credential provider for Windows sign-in. Needs VS Build Tools.
 - `tests/`: `*.test.js` (node:test) and `test_*.ps1` (PowerShell, dot-source `TestLib.ps1`).
   Scratch data only under `tests/out/`.
+- `tools/ui-harness/`: screenshot harnesses for the windows (fake data only), reused by the
+  `winforms-ui-designer` agent. Screenshots go outside the repo.
+- `host/data/`: lists embedded by `build.ps1` (common passwords, Suggest words); credits in its README.
 
 ## Rules
 

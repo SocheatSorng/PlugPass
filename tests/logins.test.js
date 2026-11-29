@@ -568,3 +568,61 @@ test("after the key file is erased the passphrase opens the vault; a new key can
   assert.equal(passphraseAsks(after.log).length, 0);
   assert.equal(after.replies[0].accounts.length, 1);
 });
+
+// Checkpoint B review fixes.
+
+function vaultDrive(name, logins) {
+  const root = join(out, name);
+  mkdirSync(root, { recursive: true });
+  assert.equal(cli(["create-key", root], [PIN, PIN]).code, 0);
+  assert.equal(cli(["vault-create", root], [PIN, PASS]).code, 0);
+  for (const [user, pw] of logins) addLogin(SITE, user, pw, root);
+  return root;
+}
+
+test("logins changed or deleted in the Saved logins window are seen at once by the browser", async () => {
+  const root = vaultDrive("drive-live", [
+    ["erin", "erin-pass-1"],
+    ["frank", "frank-pass-1"],
+  ]);
+  const port = openPort({ root, pins: [PIN] });
+  const accounts = (await port.ask(list())).accounts;
+  const erin = accounts.find((a) => a.username === "erin").id;
+  const frank = accounts.find((a) => a.username === "frank").id;
+  // Another PlugPass process (like the Saved logins window) deletes one and changes the other.
+  assert.equal(cli(["vault-delete", root], [`pin:${PIN}`, erin]).code, 0);
+  assert.equal(
+    cli(["vault-update", root], [`pin:${PIN}`, frank, SITE, "frank", "frank-pass-2"]).code,
+    0,
+  );
+  const gone = await port.ask(fill(erin));
+  assert.equal(gone.name, "NotFoundError");
+  assert.equal(gone.password, undefined);
+  assert.equal((await port.ask(fill(frank))).password, "frank-pass-2");
+  assert.deepEqual(
+    (await port.ask(list())).accounts.map((a) => a.username),
+    ["frank"],
+  );
+  assert.equal(port.pinAsks(), 1, "still the one unlock");
+  await port.close();
+});
+
+test("another vault file put in place while unlocked forgets the unlock", async () => {
+  const root = vaultDrive("drive-swap-a", [["gina", "gina-pass-1"]]);
+  const other = vaultDrive("drive-swap-b", [["hank", "hank-pass-1"]]);
+  const port = openPort({ root, pins: [PIN, PIN] });
+  assert.deepEqual(
+    (await port.ask(list())).accounts.map((a) => a.username),
+    ["gina"],
+  );
+  const vaultFile = (r) => join(r, "PlugPass", "plugpass.ppvault");
+  rmSync(`${vaultFile(root)}.bak`, { force: true });
+  writeFileSync(vaultFile(root), readFileSync(vaultFile(other)));
+  await pause(2500);
+  const reply = await port.ask(list());
+  assert.equal(port.pinAsks(), 2, "asked again");
+  // The swapped-in vault belongs to another key: the PIN does not open it, and no passphrase is typed.
+  assert.equal(reply.status, "error");
+  assert.equal(reply.accounts, undefined);
+  await port.close();
+});

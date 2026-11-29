@@ -42,6 +42,25 @@ Good to know:
   Settings > Apps > PlugPass. Your drive keeps working for Google after a reinstall. Remove the
   extension from your browser too.
 
+## Saved logins (other sites)
+
+PlugPass → pick the drive → **Saved logins...**.
+
+- **The first time**, type your PIN and choose a **vault passphrase** (12+ characters; common
+  passwords are refused; **Suggest** makes five random words). PlugPass shows the passphrase once:
+  write it down. **Copy** puts it on the clipboard for 60 seconds.
+- **Afterwards** the same button opens the list: search, **Add...**, **Edit...** (the password stays
+  hidden until you tick *Show password*) and **Delete**.
+- **Filling:** on a site's login form, click the PlugPass icon in the field and pick the account.
+  PlugPass fills only the exact site the login was saved for (`https://github.com`, not
+  `https://www.github.com`).
+
+The logins are kept encrypted on the drive (`PlugPass\plugpass.ppvault`, with a backup copy next to
+it). On the PC that set up the drive, your PIN opens them. On another PC with PlugPass installed, or if
+8 wrong PINs erased the drive's key, the passphrase opens them; after you set the key up again,
+PlugPass offers to link it so the PIN works again. A wrong passphrase makes the next try wait longer
+(up to 30 seconds). PlugPass can't recover a forgotten passphrase.
+
 ## Windows sign-in (local account)
 
 PlugPass → **Windows sign-in...** (one admin prompt) → type your Windows password → **Turn on**. With the
@@ -84,3 +103,10 @@ pre-commit install         # gitleaks, private keys, large files, JSON/YAML, ziz
 
 CI (`.github/workflows/`) runs lint, build and tests, plus gitleaks, ESLint security rules,
 npm audit, zizmor and CodeQL.
+
+## Credits
+
+The passphrase check uses the 10k most common passwords from
+[SecLists](https://github.com/danielmiessler/SecLists) (MIT, Copyright (c) 2018 Daniel Miessler);
+**Suggest** uses the [EFF Short Wordlist 1](https://www.eff.org/dice) (CC BY 3.0 US, Electronic
+Frontier Foundation). See [host/data/README.md](host/data/README.md).

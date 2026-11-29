@@ -479,6 +479,53 @@ namespace PlugPass
             Save(true);
         }
 
+        // Re-reads the entries from the drive (another window may have changed them). Call while
+        // holding KeyLock. IOException when the vault can no longer be read with this key.
+        internal void Refresh()
+        {
+            RequireUnlocked();
+            Reload();
+        }
+
+        // Which vault file is on the drive, without a key: its key ID, iterations and salt (the salt
+        // is new with each passphrase). Null when there is no readable main file.
+        internal static byte[] HeaderTag(string root)
+        {
+            try
+            {
+                string path = PathFor(root);
+                FileInfo fi = new FileInfo(path);
+                if (!fi.Exists || DriveFile.IsLink(fi.Attributes) || fi.Length < HeaderLength)
+                {
+                    return null;
+                }
+                byte[] tag = new byte[SaltOffset + 16 - KeyIdOffset];
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    fs.Seek(KeyIdOffset, SeekOrigin.Begin);
+                    int read = 0;
+                    while (read < tag.Length)
+                    {
+                        int n = fs.Read(tag, read, tag.Length - read);
+                        if (n <= 0)
+                        {
+                            return null;
+                        }
+                        read += n;
+                    }
+                }
+                return tag;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
         // Re-reads the vault from the drive with the vault key already in memory, so a change another
         // process saved since this one opened is kept, not overwritten. Call while holding KeyLock.
         // IOException when the vault can no longer be read with this key (damaged, or replaced).

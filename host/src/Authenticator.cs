@@ -29,6 +29,7 @@ namespace PlugPass
     internal sealed class PassphraseQuestion
     {
         internal string Host;
+        internal string Drive; // the drive's root, so a planted second drive stands out
         internal string Error;
         internal int WaitSeconds;
     }
@@ -52,8 +53,12 @@ namespace PlugPass
 
         void Tell(string message);
 
-        // A yes/no question; true for yes.
+        // A yes/no question (No is the default); true for yes.
         bool Confirm(string message);
+
+        // Closes a PIN or passphrase window that is open right now (Windows locked meanwhile). Safe
+        // from any thread; the question then counts as cancelled.
+        void CloseOpenWindow();
     }
 
     // Security key backed by the PlugPass USB drive: answers WebAuthn create/get requests (from the

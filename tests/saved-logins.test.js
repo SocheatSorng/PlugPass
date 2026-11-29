@@ -106,6 +106,7 @@ test("the site box: what the person types becomes the origin the browser reports
     "https://example.com:443": "https://example.com",
     "bücher.example": "https://xn--bcher-kva.example",
     "http://example.com": "http://example.com",
+    "https://user@example.com": "https://user@example.com", // userinfo: left as typed, then refused
     "": "",
   };
   const r = spawnSync(exe, ["site-normalize"], {
@@ -199,4 +200,39 @@ test("an unreadable phase 6 file is left alone and nothing is moved", () => {
   assert.ok(existsSync(spikePath));
   assert.deepEqual(entries(root), []);
   rmSync(spikePath);
+});
+
+// Checkpoint B review fixes.
+
+test("Windows locking while an edit dialog is open closes both windows and clears the vault key", () => {
+  const root = newVault();
+  assert.equal(
+    cli(["vault-add", root], [`pin:${PIN}`, "https://github.com", "ivy", "pw-ivy"]).code,
+    0,
+  );
+  const r = cli(["vault-window-lock-test", root], [`pin:${PIN}`]);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(r.out.trim(), "edit-open True vault-locked True windows-left 0");
+});
+
+test("the passphrase copy is kept out of clipboard history, cloud sync and monitors", () => {
+  const r = spawnSync(exe, ["clipboard-formats"], { timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr.toString());
+  const formats = r.stdout.toString().trim().split(/\r?\n/);
+  for (const f of [
+    "UnicodeText",
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "CanIncludeInClipboardHistory",
+    "CanUploadToCloudClipboard",
+  ]) {
+    assert.ok(formats.includes(f), `${f} missing: ${formats}`);
+  }
+});
+
+test("the real build has none of the saved-logins test commands", () => {
+  const realExe = fileURLToPath(new URL("../bin/PlugPass.exe", import.meta.url));
+  for (const args of [["clipboard-formats"], ["site-normalize"], ["vault-window-lock-test", out]]) {
+    const r = spawnSync(realExe, args, { input: "x\r\n", timeout: 60000 });
+    assert.equal(r.status, 2, args[0]);
+  }
 });

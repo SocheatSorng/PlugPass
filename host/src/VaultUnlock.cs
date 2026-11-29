@@ -67,8 +67,10 @@ namespace PlugPass
                 }
                 Vault byPassphrase = AskPassphrase(root, host, prompt, out errorName, out error);
                 if (byPassphrase != null && master != null
-                    && prompt.Confirm("The saved logins on this drive aren't linked to its PlugPass key yet (the key was set up again). "
-                        + "Link them now, so your PIN opens them from now on?"))
+                    && prompt.Confirm("The saved logins on this drive aren't linked to its PlugPass key "
+                        + Program.Hex(kf.KeyId).Substring(0, 8) + " yet (the key was set up again). "
+                        + "Link them to this key now, so its PIN opens them from now on?\n\n"
+                        + "Only say yes if you set this key up again yourself."))
                 {
                     try
                     {
@@ -102,6 +104,7 @@ namespace PlugPass
             {
                 PassphraseQuestion q = new PassphraseQuestion();
                 q.Host = host;
+                q.Drive = root;
                 q.Error = problem;
                 q.WaitSeconds = WaitSecondsLeft();
                 PassphraseAnswer a = prompt.AskPassphrase(q);
@@ -159,7 +162,7 @@ namespace PlugPass
             string ms = Environment.GetEnvironmentVariable("PLUGPASS_TEST_BACKOFF_MS");
             if (!string.IsNullOrEmpty(ms))
             {
-                return int.Parse(ms);
+                return Math.Max(1, int.Parse(ms));
             }
 #endif
             return 1000;

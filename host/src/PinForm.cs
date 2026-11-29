@@ -239,11 +239,13 @@ namespace PlugPass
             Application.EnableVisualStyles();
         }
 
+        private Form _open; // the window showing right now, if any
+
         public PinAnswer AskPin(PinQuestion q)
         {
             using (PinForm f = new PinForm(q))
             {
-                f.ShowDialog();
+                Show(f);
                 PinAnswer a = new PinAnswer();
                 a.Decision = f.Decision;
                 a.Pin = f.Decision == Decision.Allow ? f.Pin : null;
@@ -270,7 +272,7 @@ namespace PlugPass
         {
             using (PassphraseForm f = new PassphraseForm(q))
             {
-                f.ShowDialog();
+                Show(f);
                 PassphraseAnswer a = new PassphraseAnswer();
                 a.Decision = f.Accepted ? Decision.Allow : Decision.Cancel;
                 a.Passphrase = f.Accepted ? f.Typed : null;
@@ -281,7 +283,40 @@ namespace PlugPass
         public bool Confirm(string message)
         {
             return MessageBox.Show(message, "PlugPass", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly) == DialogResult.Yes;
+                MessageBoxDefaultButton.Button2, MessageBoxOptions.DefaultDesktopOnly) == DialogResult.Yes;
+        }
+
+        private void Show(Form f)
+        {
+            _open = f;
+            try
+            {
+                f.ShowDialog();
+            }
+            finally
+            {
+                _open = null;
+            }
+        }
+
+        public void CloseOpenWindow()
+        {
+            Form f = _open;
+            if (f == null)
+            {
+                return;
+            }
+            try
+            {
+                if (f.IsHandleCreated)
+                {
+                    f.BeginInvoke((MethodInvoker)delegate { f.Close(); });
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // it just closed
+            }
         }
     }
 
@@ -344,6 +379,10 @@ namespace PlugPass
             a.Decision = _nextPassphrase < _passphrases.Length ? Decision.Allow : Decision.Cancel;
             a.Passphrase = _nextPassphrase < _passphrases.Length ? _passphrases[_nextPassphrase++] : null;
             return a;
+        }
+
+        public void CloseOpenWindow()
+        {
         }
 
         // PLUGPASS_TEST_CONFIRM=no answers no; anything else yes.

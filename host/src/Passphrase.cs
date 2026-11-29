@@ -6,15 +6,15 @@ using System.Text;
 
 namespace PlugPass
 {
-    // The vault passphrase: what is accepted, and "Suggest" (four random words). The passphrase is
+    // The vault passphrase: what is accepted, and "Suggest" (five random words). The passphrase is
     // what protects a copied drive offline, so the rules refuse what guessers try first. The lists are
-    // embedded by build.ps1 (host/data, credited in host/data/README.md).
+    // embedded by build.ps1 (host/data, credited in host/data/README.md). "Suggest" makes five words.
     internal static class Passphrase
     {
         internal const int MinLength = 12;
         internal const int MaxLength = 1024;
         internal const int MinDistinct = 5;
-        internal const int SuggestWords = 4;
+        internal const int SuggestWords = 5; // about 52 bits (checkpoint B: 4 words were 41)
         internal const char Separator = '-';
 
         private static HashSet<string> _common;
@@ -63,7 +63,7 @@ namespace PlugPass
             return null;
         }
 
-        // Four words picked uniformly at random (the system's secure generator), joined by '-'.
+        // Five words picked uniformly at random (the system's secure generator), joined by '-'.
         internal static string Suggest()
         {
             string[] words = Words();
