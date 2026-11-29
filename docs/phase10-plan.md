@@ -1,15 +1,15 @@
 # Phase 10 plan: release passwords
 
-Status: draft, decisions open (below).
+Status: planned, decisions made 2026-11-29 (below); next: task 1.
 Spec: [spec.md](spec.md) phase 10 ("Release passwords") and "Success criteria". Builds on phases 6-9
 (fill, the vault, save after login, backup/restore/import), which are done and merged; this phase adds
 no new feature. It makes what is there safe to hand to someone else: one review of the whole password
-path, an upgrade that keeps existing drives and installs working, a user guide, version 0.4.0 and a
+path, an upgrade that keeps existing drives and installs working, a user guide, version 1.0.0 and a
 release zip.
 
 ## What this phase delivers
 
-- **A release:** `PlugPass-0.4.0.zip` (the real `PlugPass.exe`, the sign-in tile DLL, the extension),
+- **A release:** `PlugPass-1.0.0.zip` (the real `PlugPass.exe`, the sign-in tile DLL, the extension),
   built the same way locally and on GitHub (decision 2).
 - **Safe upgrade from 0.3.0:** installing over the installed copy (while the browser has the helper
   running) works; drives set up before saved logins existed, vaults, backups and the Windows sign-in
@@ -40,15 +40,15 @@ proves the upgrade in a harness before anything else changes. Stop and report if
   (task 1 checks how it behaves when LogonUI has the DLL loaded); nothing is changed without the
   owner's click.
 - Data formats don't change in this phase: key file v1, vault v1, backup v1, enrolment as today. The
-  tests prove 0.4.0 reads what 0.3.0 and the phase 7-9 builds wrote (fixtures made with the old builds,
+  tests prove 1.0.0 reads what 0.3.0 and the phase 7-9 builds wrote (fixtures made with the old builds,
   fake data only).
 - After an upgrade the extension needs **Reload** in `brave://extensions` (an unpacked extension isn't
   updated by the browser). The extension tells the helper its version on connect; when they differ,
   the helper's PIN window shows one line: "Reload the PlugPass extension in your browser's extensions
   page." Nothing else changes in the extension.
 
-**Version 0.4.0** in `package.json`, `extension/manifest.json` and `Program.Version` (the existing
-tests check that they match). A `CHANGELOG.md` with 0.3.0 and 0.4.0.
+**Version 1.0.0** in `package.json`, `extension/manifest.json` and `Program.Version` (the existing
+tests check that they match). A `CHANGELOG.md` with 0.3.0 and 1.0.0.
 
 **Release zip:** `build.ps1` already writes `dist\PlugPass-<version>.zip` from the real build only
 (never `bin\test`). A test opens the zip and checks: the file list is exactly `PlugPass.exe`,
@@ -79,11 +79,11 @@ Each task: tests first, then code; lint, build and tests after each; one commit 
 
 ### Task 1: the upgrade (the risky one)
 - Accept (test build, `PLUGPASS_HOME` install folder, fake drives only):
-  - install the 0.3.0 build, start it as a long-running helper (holding the exe), install 0.4.0 over
-    it: the new exe is in place, `version` prints 0.4.0, the old helper keeps running until it exits,
-    `.old` is gone after the next start, the uninstall entry shows 0.4.0;
+  - install the 0.3.0 build, start it as a long-running helper (holding the exe), install 1.0.0 over
+    it: the new exe is in place, `version` prints 1.0.0, the old helper keeps running until it exits,
+    `.old` is gone after the next start, the uninstall entry shows 1.0.0;
   - drives, vaults, backups and enrolments written by the 0.3.0 and phase 7-9 builds open unchanged
-    with 0.4.0 (fixtures generated once from those commits, fake data, committed under
+    with 1.0.0 (fixtures generated once from those commits, fake data, committed under
     `tests/fixtures/upgrade/`);
   - a version mismatch between extension and helper gives the reload line; matching versions don't;
   - the tile is never touched by a per-user install.
@@ -98,7 +98,7 @@ helper deletes a leftover `spike-master.bin` / `spike-logins.bin` only after the
   `host/src/Program.cs`, tests. Size: S.
 
 ### Task 3: version, zip, release workflow
-Version 0.4.0, `CHANGELOG.md`, the zip test, `release.yml` (decision 2).
+Version 1.0.0, `CHANGELOG.md`, the zip test, `release.yml` (decision 2).
 - Files: `package.json`, `extension/manifest.json`, `host/src/Program.cs`, `CHANGELOG.md`,
   `tests/release.test.js`, `.github/workflows/release.yml`. Size: S.
 
@@ -113,14 +113,14 @@ over all windows (decision 5); fix all must-fix items with tests. Lint, build, a
 `docs/phase10-manual-test.md`.
 
 ### Task 5: owner's real test (you, with my steps)
-On your PC: upgrade the installed 0.3.0 to 0.4.0 from the zip while Brave is open; reload the
+On your PC: upgrade the installed 0.3.0 to 1.0.0 from the zip while Brave is open; reload the
 extension; check Google sign-in, Windows sign-in, filling and saving a login, and a backup with the
 new version. I check results read-only.
 
 ### Task 6: publish (only with your OK)
 Before pushing to GitHub (38+ commits not pushed yet): check the files and the whole history for
 personal details, confirm the repository's visibility, push with your noreply address, make every
-workflow green by fixing causes, then tag `v0.4.0` (decision 2). Nothing is pushed or tagged without
+workflow green by fixing causes, then tag `v1.0.0` (decision 2). Nothing is pushed or tagged without
 your yes at that moment.
 
 ## Risks
@@ -128,7 +128,7 @@ your yes at that moment.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | An upgrade fails half-way and the helper won't start | High | Rename-aside instead of overwrite; tested with the old exe running; uninstall/reinstall path documented; the password always works |
-| 0.4.0 misreads a drive or vault an older build wrote | High | No format changes; fixtures from the old builds opened in tests; unknown versions refused, never "repaired" |
+| 1.0.0 misreads a drive or vault an older build wrote | High | No format changes; fixtures from the old builds opened in tests; unknown versions refused, never "repaired" |
 | A stale extension talks to a new helper | Med | Version line in the PIN window; the guide's upgrade steps say to reload |
 | The test build or test commands reach the zip | High | The zip test checks the file list and that no test-only strings are in the exe |
 | Personal details in the pushed history | Med | Task 6 checks files and history first; noreply address; nothing pushed without the owner's OK |
@@ -140,7 +140,7 @@ your yes at that moment.
 1. **Version number:** *Recommended:* **0.4.0** (saved logins are new; still before 1.0 while only you
    use it). *Or:* **1.0.0** (call it finished for others to use).
 2. **Where the release goes:** *Recommended:* a GitHub Release made by a `release.yml` workflow on a
-   `v0.4.0` tag (built on GitHub's Windows runner, zip + SHA-256 attached; your push and tag are the
+   `v1.0.0` tag (built on GitHub's Windows runner, zip + SHA-256 attached; your push and tag are the
    only manual steps). *Or:* build the zip locally and upload it to a GitHub Release yourself. *Or:* no
    GitHub Release; the zip stays local.
 3. **User guide:** *Recommended:* a separate `docs/user-guide.md` (step by step, for someone who isn't
@@ -153,3 +153,11 @@ your yes at that moment.
 5. **Polish from the phase 9 review:** *Recommended:* include both small items: the same-drive notice
    in the backup window as a plain warning instead of error red, and the restore summary also listing
    added logins (as it lists updated ones). *Or:* leave them.
+
+**Decided 2026-11-29:**
+1. **1.0.0** (not the recommended 0.4.0): this release is meant for other people to use.
+2. A GitHub Release made by `release.yml` on a `v1.0.0` tag (zip + SHA-256 attached).
+3. A separate `docs/user-guide.md`; the README stays short and links to it.
+4. The spike code is removed; the owner deletes `spike-master.bin` by hand after removing the phase 1
+   test passkey from Google if it is still listed. PlugPass deletes no spike files.
+5. Both phase 9 polish items are included (plain warning colour; added logins listed after a restore).
