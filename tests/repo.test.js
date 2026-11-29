@@ -34,6 +34,6 @@ test("build.ps1 creates each output folder before the tile build writes into it"
     build.indexOf('Write-Host "Built $dll"'),
   );
   const mkdir = loop.indexOf("New-Item -ItemType Directory -Force (Join-Path $root $v.Out)");
-  assert.ok(mkdir >= 0, "the tile loop creates bin\ and bin\test\\");
+  assert.ok(mkdir >= 0, "the tile loop creates bin and bin/test");
   assert.ok(mkdir < loop.indexOf("cmd /c"), "...before the compiler runs");
 });
