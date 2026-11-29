@@ -98,7 +98,17 @@ test("release.yml: runs on v* tags, checks everything, minimal permissions, pinn
   const yml = read(".github", "workflows", "release.yml");
   assert.match(yml, /tags:\s*\n\s*- "v\*"/);
   assert.match(yml, /^permissions: \{\}$/m, "no permissions by default");
-  assert.equal(yml.match(/contents: write/g).length, 1, "write only on the release job");
+  assert.equal(yml.match(/contents: write/g).length, 1, "write only on the publish job");
+  // The job that runs repository code (lint tools, build, tests) has a read-only token; the one
+  // that can write checks out nothing and runs no repository scripts.
+  const [buildJob, publishJob] = yml.split(/\n {2}publish:\n/);
+  assert.ok(publishJob, "a separate publish job");
+  assert.match(buildJob, /\n {2}build:\n[\s\S]*permissions:\n\s+contents: read\n/);
+  assert.match(publishJob, /needs: build/);
+  assert.match(publishJob, /contents: write/);
+  for (const forbidden of ["actions/checkout", ".ps1", "npm "]) {
+    assert.ok(!publishJob.includes(forbidden), `publish job runs ${forbidden}`);
+  }
   for (const step of ["lint.ps1", "build.ps1", "test.ps1", "Get-FileHash", "--verify-tag"]) {
     assert.ok(yml.includes(step), step);
   }

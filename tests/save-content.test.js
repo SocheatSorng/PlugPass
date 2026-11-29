@@ -211,6 +211,16 @@ test("no attempt: empty password, oversized field, a form that sends elsewhere, 
   elsewhere.click(elsewhere.doc.querySelector("#login button"));
   assert.deepEqual(elsewhere.sent, []);
 
+  const outside = load("save-spa.html");
+  const b = outside.doc.createElement("button");
+  b.setAttribute("form", "login");
+  b.setAttribute("formaction", "https://evil.example/x");
+  outside.doc.body.appendChild(b);
+  outside.type("user", "hank");
+  outside.type("pw", "pw");
+  outside.click(outside.doc.querySelector("#login button"));
+  assert.deepEqual(outside.sent, [], "a form= button outside the form posts elsewhere");
+
   const opaque = load("save-spa.html", { url: "about:blank" });
   opaque.type("user", "ivy");
   opaque.type("pw", "pw");

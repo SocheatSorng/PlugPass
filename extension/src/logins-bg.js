@@ -162,7 +162,10 @@ export function createLoginBroker({
     if (list.accounts.length === 0) {
       return { action: "none" };
     }
-    if (list.accounts.length === 1) {
+    // One account fills at once, except inside another site's frame (or when the top site can't
+    // be told): then the list shows first and names the outer site (docs/spec.md, Frames).
+    const ownTop = sender.frameId === 0 || (await askTopOrigin(tabId)) === origin;
+    if (list.accounts.length === 1 && ownTop) {
       const fields = await fill(origin, list.accounts[0].id, need, tabId);
       return fields ? { action: "fill", ...fields } : { action: "error", message: ERROR_MESSAGE };
     }

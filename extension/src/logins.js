@@ -33,9 +33,15 @@ const PlugPassLogins = (() => {
     if (!form) {
       return null;
     }
-    const targets = [form.getAttribute("action") || ""];
-    for (const b of form.querySelectorAll("button[formaction], input[formaction]")) {
-      targets.push(b.getAttribute("formaction") || "");
+    // Element.prototype.getAttribute: a page can't clobber it with a field named "getAttribute".
+    const attr = (el, name) => win.Element.prototype.getAttribute.call(el, name) || "";
+    const targets = [attr(form, "action")];
+    // Every submit button of this form, also one placed elsewhere with form="..." (its .form
+    // resolves that); a button of another form doesn't count.
+    for (const b of win.document.querySelectorAll("button[formaction], input[formaction]")) {
+      if (b.form === form) {
+        targets.push(attr(b, "formaction"));
+      }
     }
     for (const t of targets) {
       let u;

@@ -170,6 +170,25 @@ test("no fill into a form that sends to another site (action or a button's forma
     d.querySelector("#login button").setAttribute("formaction", "https://evil.example/x"),
   );
   assert.equal(await formaction.ui.fill(formaction.login, VALUES, formaction.button), false);
+  // A submit button outside the form (form="login"), e.g. injected HTML elsewhere on the page.
+  const outside = plainLogin((d) => {
+    const b = d.createElement("button");
+    b.setAttribute("form", "login");
+    b.setAttribute("formaction", "https://evil.example/x");
+    d.body.appendChild(b);
+  });
+  assert.equal(await outside.ui.fill(outside.login, VALUES, outside.button), false);
+  assert.equal(outside.doc.getElementById("pw").value, "");
+  // ...while a formaction on a button of another form doesn't matter.
+  const other = plainLogin((d) => {
+    const f = d.createElement("form");
+    f.id = "search";
+    const b = d.createElement("button");
+    b.setAttribute("formaction", "https://search.example/");
+    f.appendChild(b);
+    d.body.appendChild(f);
+  });
+  assert.equal(await other.ui.fill(other.login, VALUES, other.button), true);
   for (const fine of ["/session", "javascript:void(0)", "#", "https://example.com/login"]) {
     const ok = plainLogin((d) => d.getElementById("login").setAttribute("action", fine));
     assert.equal(await ok.ui.fill(ok.login, VALUES, ok.button), true, fine);

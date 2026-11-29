@@ -91,6 +91,25 @@ test("one saved account fills at once; none says so", async () => {
   });
 });
 
+test("one account inside another site's frame shows the list first, naming the outer site", async () => {
+  const framed = setup({ top: "https://shop.example" });
+  const r = await framed.broker.handleContent(open(), page("https://solo.example", { frame: 2 }));
+  assert.deepEqual(r, { action: "pick", token: "token-1", count: 1 });
+  const shown = await framed.broker.handlePicker(
+    { type: "picker.accounts", token: "token-1" },
+    picker(),
+  );
+  assert.equal(shown.inside, "shop.example");
+  // The top frame can't be told: the list too (never a silent fill).
+  const unknown = setup({ top: null });
+  const u = await unknown.broker.handleContent(open(), page("https://solo.example", { frame: 2 }));
+  assert.equal(u.action, "pick");
+  // Its own site's frame, or the top frame: fills at once as before.
+  const own = setup({ top: "https://solo.example" });
+  const o = await own.broker.handleContent(open(), page("https://solo.example", { frame: 2 }));
+  assert.equal(o.action, "fill");
+});
+
 test("several accounts: a token; the picker sees usernames only, then the choice fills that frame", async () => {
   const { broker, sent } = setup();
   const r = await broker.handleContent(open(), page(SITE, { frame: 3 }));
