@@ -18,6 +18,10 @@ Saved logins for any website, on the same USB drive.
   open. Drives, Google security keys, the Windows sign-in and the formats on the drive are unchanged.
   The PIN window reminds you to reload the extension once after upgrading, and the setup window offers
   to update the Windows sign-in tile when it is from an older version.
+- A new PIN of only digits needs at least 8 digits (6 characters with letters, as before). A drive
+  set up with 0.3.0 keeps its PIN.
+- The security key works on Google only: the webauthn.io test site from phase 1 is no longer in the
+  extension or the helper app.
 - Removed the phase 1 and phase 6 test code (the "move the phase 6 test logins" offer).
 
 ## 0.3.0 - 2026-11-24

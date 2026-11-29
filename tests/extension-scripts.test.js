@@ -23,7 +23,7 @@ function loadInject(answer) {
   const posted = [];
   const originalCalls = [];
   const win = {
-    location: { origin: "https://webauthn.io" },
+    location: { origin: "https://accounts.google.com" },
     PublicKeyCredential,
     AuthenticatorAttestationResponse,
     AuthenticatorAssertionResponse,
@@ -61,7 +61,7 @@ function loadInject(answer) {
 const createOptions = (sel = {}) => ({
   publicKey: {
     challenge: new Uint8Array(32),
-    rp: { id: "webauthn.io", name: "x" },
+    rp: { id: "google.com", name: "x" },
     user: { id: new Uint8Array([1, 2]), name: "u", displayName: "U" },
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
     authenticatorSelection: sel,

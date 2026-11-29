@@ -77,7 +77,14 @@ namespace PlugPass
     // browser's own security keys always keep working.
     internal static class Authenticator
     {
-        internal static readonly string[] AllowedRpIds = { "google.com", "webauthn.io" };
+        // Google only. The test build also takes webauthn.io, the test site the host tests use.
+        internal static readonly string[] AllowedRpIds =
+        {
+            "google.com",
+#if TESTHOOKS
+            "webauthn.io",
+#endif
+        };
 
         private const byte FlagUserPresent = 0x01;
         private const byte FlagUserVerified = 0x04;

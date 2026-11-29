@@ -18,11 +18,7 @@ const readRepoJson = (relPath) => JSON.parse(readRepo(relPath));
 
 const manifest = readRepoJson("../extension/manifest.json");
 const EXTENSION_ID = "amppkfbnjicgeeakigkmafdllhknaigl";
-const ALLOWED_PAGES = [
-  "https://accounts.google.com/*",
-  "https://myaccount.google.com/*",
-  "https://webauthn.io/*",
-];
+const ALLOWED_PAGES = ["https://accounts.google.com/*", "https://myaccount.google.com/*"];
 
 test("manifest is MV3 and asks only for native messaging", () => {
   assert.equal(manifest.manifest_version, 3);
@@ -52,7 +48,7 @@ test("saved logins: one content script on https pages in every frame, isolated w
   assert.equal(logins[0].match_origin_as_fallback, undefined);
 });
 
-test("WebAuthn content scripts run only on Google sign-in pages (and webauthn.io), top frame only", () => {
+test("WebAuthn content scripts run only on Google sign-in pages, top frame only", () => {
   const webauthn = manifest.content_scripts.filter((cs) => !cs.js.includes("src/logins.js"));
   assert.equal(webauthn.length, 2);
   for (const cs of webauthn) {

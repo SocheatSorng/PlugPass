@@ -84,8 +84,14 @@ test("nothing test-only is in the shipped exe or tile", () => {
     "vault-backup",
     "--key-dir",
     "--auto-approve",
+    "webauthn.io", // the phase 1 test site: the test build only
   ]) {
     assert.ok(!exe.includes(s), `PlugPass.exe contains "${s}"`);
+  }
+  for (const [name, content] of files) {
+    if (name.startsWith("extension/")) {
+      assert.ok(!content.toString("utf8").includes("webauthn.io"), name);
+    }
   }
   const dll = files.get("PlugPassCredProv.dll");
   for (const s of ["PLUGPASS_KEY_DIR", "PLUGPASS_HOME"]) {

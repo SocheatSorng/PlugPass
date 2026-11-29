@@ -12,22 +12,14 @@
   },
   "content_scripts": [
     {
-      "matches": [
-        "https://accounts.google.com/*",
-        "https://myaccount.google.com/*",
-        "https://webauthn.io/*"
-      ],
+      "matches": ["https://accounts.google.com/*", "https://myaccount.google.com/*"],
       "js": ["src/inject.js"],
       "world": "MAIN",
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": [
-        "https://accounts.google.com/*",
-        "https://myaccount.google.com/*",
-        "https://webauthn.io/*"
-      ],
+      "matches": ["https://accounts.google.com/*", "https://myaccount.google.com/*"],
       "js": ["src/codec.js", "src/bridge.js"],
       "run_at": "document_start",
       "all_frames": false
