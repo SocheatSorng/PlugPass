@@ -43,7 +43,7 @@ test("saved logins: one content script on https pages in every frame, isolated w
   assert.deepEqual(logins, [
     {
       matches: ["https://*/*"],
-      js: ["src/detect.js", "src/logins.js"],
+      js: ["src/detect.js", "src/logins.js", "src/save.js"],
       run_at: "document_idle",
       all_frames: true,
     },

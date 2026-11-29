@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: save, failing login</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Save after login: wrong password</h1>
+        <p>
+            Every sign-in fails: the form briefly hides while "checking", then comes back with an
+            error.
+        </p>
+        <form id="login">
+            <label>Username <input id="user" name="user" autocomplete="username" /></label>
+            <label>Password <input id="pw" name="pw" type="password" /></label>
+            <button type="submit">Sign in</button>
+        </form>
+        <p id="error" role="alert"></p>
+        <script>
+            const form = document.getElementById("login");
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                form.hidden = true;
+                setTimeout(() => {
+                    form.hidden = false;
+                    document.getElementById("pw").value = "";
+                    document.getElementById("error").textContent =
+                        "Incorrect username or password.";
+                }, 600);
+            });
+        </script>
+    </body>
+</html>

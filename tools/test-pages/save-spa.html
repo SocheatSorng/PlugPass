@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: save, single-page login</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Save after login: single-page site</h1>
+        <p>Any username and password work; the form is hidden after a short "request".</p>
+        <form id="login">
+            <label
+                >Email <input id="user" name="email" type="email" autocomplete="username"
+            /></label>
+            <label>Password <input id="pw" name="password" type="password" /></label>
+            <button type="submit">Sign in</button>
+        </form>
+        <p id="welcome" hidden>Signed in. Welcome back.</p>
+        <script>
+            document.getElementById("login").addEventListener("submit", (e) => {
+                e.preventDefault();
+                setTimeout(() => {
+                    document.getElementById("login").hidden = true;
+                    document.getElementById("welcome").hidden = false;
+                }, 300);
+            });
+        </script>
+    </body>
+</html>

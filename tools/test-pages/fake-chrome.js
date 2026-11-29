@@ -33,7 +33,40 @@
   const state = pageWindow.__plugpassFake;
   const lastPick = () => JSON.parse(sessionStorage.getItem("plugpass-fake-pick") || "null");
 
+  // Save after login: shows what the real service worker would offer (never the password). The
+  // attempt is kept in sessionStorage (username only) so a form that goes to a new page can be shown.
+  const SAVE_KEY = "plugpass-fake-attempt";
+  function showOffer(username) {
+    const note = document.createElement("p");
+    note.className = "plugpass-fake-offer";
+    note.textContent = `Harness: PlugPass would offer to save the login "${username || "(no username)"}".`;
+    document.body.prepend(note);
+  }
+  if (!isPicker) {
+    const pendingAttempt = JSON.parse(sessionStorage.getItem(SAVE_KEY) || "null");
+    sessionStorage.removeItem(SAVE_KEY);
+    setTimeout(() => {
+      const visible = [...document.querySelectorAll("input[type=password]")].some(
+        (f) => f.getClientRects().length > 0,
+      );
+      if (pendingAttempt && Date.now() - pendingAttempt.at < 30000 && !visible) {
+        showOffer(pendingAttempt.username);
+      }
+    }, 1000);
+  }
+
   async function sendMessage(msg) {
+    if (msg.type === "logins.attempt") {
+      const attempt = { username: msg.username, at: Date.now() };
+      sessionStorage.setItem(SAVE_KEY, JSON.stringify(attempt));
+      state.lastAttempt = attempt;
+      return undefined;
+    }
+    if (msg.type === "logins.gone") {
+      sessionStorage.removeItem(SAVE_KEY);
+      if (state.lastAttempt) showOffer(state.lastAttempt.username);
+      return undefined;
+    }
     if (msg.type === "logins.open") {
       const accounts = FAKE.get(page) || [];
       const remembered = lastPick();

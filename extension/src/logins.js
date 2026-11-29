@@ -353,5 +353,5 @@ const PlugPassLogins = (() => {
       // A page that breaks our setup just doesn't get the PlugPass icon.
     }
   }
-  return { fillField, onScreen, start };
+  return { fillField, onScreen, postsElsewhere, start };
 })();

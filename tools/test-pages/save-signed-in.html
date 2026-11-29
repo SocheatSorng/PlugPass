@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: signed in</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Signed in</h1>
+        <p>Welcome. No login form here, so PlugPass should offer to save the login.</p>
+        <script>
+            // The test page sent the password in the address (method=get): drop it from the address bar.
+            history.replaceState(null, "", location.pathname);
+        </script>
+    </body>
+</html>

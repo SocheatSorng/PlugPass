@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: save, page fakes a sign-in</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Save after login: a page that fakes sign-ins</h1>
+        <p>
+            This page fills the form and "submits" it from script, then hides it. PlugPass must not
+            offer.
+        </p>
+        <form id="login">
+            <label>Username <input id="user" name="user" autocomplete="username" /></label>
+            <label>Password <input id="pw" name="pw" type="password" /></label>
+            <button id="go" type="submit">Sign in</button>
+        </form>
+        <script>
+            const form = document.getElementById("login");
+            form.addEventListener("submit", (e) => e.preventDefault());
+            function fake() {
+                document.getElementById("user").value = "planted";
+                document.getElementById("pw").value = "planted-password";
+                form.requestSubmit();
+                document.getElementById("go").click();
+                document
+                    .getElementById("pw")
+                    .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+                form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+                form.hidden = true;
+            }
+            setTimeout(fake, 200);
+        </script>
+    </body>
+</html>

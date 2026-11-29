@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: save, sign-up form</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Save after login: sign-up forms (no offer in phase 8)</h1>
+        <form id="signup">
+            <label>Email <input id="user" name="email" type="email" autocomplete="email" /></label>
+            <label>Password <input id="pw" name="password" type="password" /></label>
+            <label>Confirm password <input id="pw2" name="confirm" type="password" /></label>
+            <button type="submit">Create account</button>
+        </form>
+        <form id="newpw">
+            <label>Username <input id="user2" name="user" autocomplete="username" /></label>
+            <label
+                >New password
+                <input id="pw3" name="password" type="password" autocomplete="new-password"
+            /></label>
+            <button type="submit">Create account</button>
+        </form>
+        <script>
+            for (const f of document.forms) {
+                f.addEventListener("submit", (e) => {
+                    e.preventDefault();
+                    f.hidden = true;
+                });
+            }
+        </script>
+    </body>
+</html>

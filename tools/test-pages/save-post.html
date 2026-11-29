@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>PlugPass test: save, form that posts</title>
+        <link rel="stylesheet" href="pages.css" />
+    </head>
+    <body>
+        <h1>Save after login: form that goes to a new page</h1>
+        <p>Any username and password work; signing in goes to a page with no login form.</p>
+        <form id="login" action="save-signed-in.html" method="get">
+            <label>Username <input id="user" name="user" autocomplete="username" /></label>
+            <label>Password <input id="pw" name="pw" type="password" /></label>
+            <button type="submit">Sign in</button>
+        </form>
+        <script>
+            // With ?harness, keep the fake extension on the signed-in page too.
+            if (new URLSearchParams(location.search).has("harness")) {
+                const keep = document.createElement("input");
+                keep.type = "hidden";
+                keep.name = "harness";
+                document.getElementById("login").append(keep);
+            }
+        </script>
+    </body>
+</html>

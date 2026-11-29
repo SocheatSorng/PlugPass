@@ -23,6 +23,7 @@ const HARNESS = [
     "/tools/test-pages/fake-chrome.js",
     "/extension/src/detect.js",
     "/extension/src/logins.js",
+    "/extension/src/save.js",
 ]
     .map((src) => `<script src="${src}"></script>`)
     .join("");
