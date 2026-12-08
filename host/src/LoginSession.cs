@@ -147,11 +147,87 @@ namespace PlugPass
                 {
                     Lock();
                 }
+                else
+                {
+                    MaybeStartSiteCheck();
+                }
             }
             finally
             {
                 Interlocked.Exchange(ref _checking, 0);
             }
+        }
+
+        // The weekly site check (phase 11): while unlocked, look right after each unlock and then every
+        // hour; when it's on and due (SiteCheck.IsDue), run one check on a background thread. A lock
+        // cancels it and nothing from it is kept. No window, no message to the browser.
+        internal const int SiteLookMs = 60 * 60 * 1000;
+        private DateTime _nextSiteLook = DateTime.MinValue; // guarded by _sync
+        private int _siteRunning;
+
+        private void MaybeStartSiteCheck()
+        {
+            string root;
+            int locksAtStart;
+            List<string> origins = new List<string>();
+            SiteKeys keys;
+            lock (_sync)
+            {
+                if (_vault == null || _vault.Entries == null || DateTime.UtcNow < _nextSiteLook)
+                {
+                    return;
+                }
+                if (Interlocked.CompareExchange(ref _siteRunning, 1, 0) != 0)
+                {
+                    return;
+                }
+                _nextSiteLook = DateTime.UtcNow.AddMilliseconds(SiteLookMs);
+                root = _root;
+                locksAtStart = _locks;
+                foreach (LoginEntry e in _vault.Entries)
+                {
+                    origins.Add(e.Origin);
+                }
+                keys = _vault.SiteKeys();
+            }
+            if (keys == null)
+            {
+                Interlocked.Exchange(ref _siteRunning, 0);
+                return;
+            }
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    SiteFileStatus status;
+                    if (!SiteCheck.IsDue(SiteStore.Load(root, keys, out status), SiteCheck.Now()))
+                    {
+                        return;
+                    }
+                    SiteCheck.Run(root, keys, origins, SiteCheck.DefaultProbe(), delegate
+                    {
+                        lock (_sync)
+                        {
+                            return _locks != locksAtStart;
+                        }
+                    }, null);
+                }
+                catch (IOException)
+                {
+                    // the drive went away mid-check: the next unlock looks again
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+                finally
+                {
+                    keys.Clear();
+                    Interlocked.Exchange(ref _siteRunning, 0);
+                }
+            });
+            t.IsBackground = true;
+            t.Name = "PlugPass weekly site check";
+            t.Start();
         }
 
         // The unlocked vault's drive is plugged in (same drive, same key file, vault still there) and
@@ -644,6 +720,7 @@ namespace PlugPass
                     _root = root;
                     _keyId = keyId;
                     _tag = Vault.HeaderTag(root);
+                    _nextSiteLook = DateTime.MinValue; // look for a due weekly site check now
                 }
             }
             return null;
