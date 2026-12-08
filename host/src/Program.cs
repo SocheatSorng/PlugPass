@@ -165,6 +165,38 @@ namespace PlugPass
                 }
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "site-hosts")
+            {
+                // stdin: one saved origin per line; prints the host a site check asks about, or "skip".
+                string origin;
+                while ((origin = StdIn.ReadLine()) != null)
+                {
+                    Console.WriteLine(SiteHosts.For(origin) ?? "skip");
+                }
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "site-classify")
+            {
+                // stdin: "dns <A code> <AAAA code>" or "web <WebExceptionStatus> <HTTP status> <proxied>";
+                // prints up / failed / unknown.
+                string line;
+                while ((line = StdIn.ReadLine()) != null)
+                {
+                    string[] p = line.Split(' ');
+                    SiteResult r = p[0] == "dns"
+                        ? HttpSiteProbe.ClassifyDns(int.Parse(p[1]), int.Parse(p[2]))
+                        : HttpSiteProbe.ClassifyWeb((System.Net.WebExceptionStatus)Enum.Parse(typeof(System.Net.WebExceptionStatus), p[1]),
+                            int.Parse(p[2]), p[3] == "true");
+                    Console.WriteLine(r.ToString().ToLowerInvariant());
+                }
+                return 0;
+            }
+            if (args.Length == 2 && args[0] == "site-probe")
+            {
+                // The real probe of one host (the tests aim it at a local listener only).
+                Console.WriteLine(new HttpSiteProbe().Probe(args[1]).ToString().ToLowerInvariant());
+                return 0;
+            }
             if (args.Length == 2 && args[0] == "recovery-codes")
             {
                 // Prints that many new recovery codes (the tests check their randomness).
@@ -502,7 +534,7 @@ namespace PlugPass
         private static readonly string[] VaultCommands =
         {
             "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete", "vault-passphrase", "vault-link",
-            "vault-search", "vault-window-lock-test",
+            "vault-search", "vault-window-lock-test", "site-check", "site-state", "site-weekly",
         };
 
         // Test build only (the Saved logins window replaces these in task 6). Secrets come on stdin,
@@ -524,6 +556,11 @@ namespace PlugPass
         //                                                logins: "new:<PIN>", passphrase, code
         //   vault-import-csv <dir> <file> open           prints the summary
         //   backup-read <file>            code           prints the backup's logins like vault-list
+        // Phase 11 (site checks; PLUGPASS_FAKE_PROBE / PLUGPASS_FAKE_NOW stand in for the network and
+        // the clock):
+        //   site-check <dir>         open                one "Check now"; prints the state and the run
+        //   site-state <dir>         open                prints the decrypted check file
+        //   site-weekly <dir>        open, on|off        turns the weekly check on or off
         private static readonly string[] BackupCommands = { "vault-backup", "vault-restore", "vault-import-csv" };
 
         private static int VaultCommand(string command, string root)
@@ -575,6 +612,10 @@ namespace PlugPass
                 if (command == "vault-window-lock-test")
                 {
                     return WindowLockTest(root, vault);
+                }
+                if (command.StartsWith("site-", StringComparison.Ordinal))
+                {
+                    return SiteCommand(command, root, vault); // SiteStore takes KeyLock itself
                 }
                 // Lets tests keep the vault open (outside the key lock) before writing, like a Saved
                 // logins window left open while another process saves.
@@ -834,6 +875,111 @@ namespace PlugPass
             Console.WriteLine("edit-open " + f.TestEditWasOpen + " vault-locked " + (vault.Entries == null)
                 + " windows-left " + System.Windows.Forms.Application.OpenForms.Count);
             return 0;
+        }
+
+        private static int SiteCommand(string command, string root, Vault vault)
+        {
+            SiteKeys keys = vault.SiteKeys();
+            if (keys == null)
+            {
+                return Fail(6, "These saved logins have no vault ID yet.");
+            }
+            try
+            {
+                List<string> origins = new List<string>();
+                foreach (LoginEntry e in vault.Entries)
+                {
+                    origins.Add(e.Origin);
+                }
+                SiteState state;
+                SiteFileStatus status;
+                if (command == "site-check")
+                {
+                    // PLUGPASS_TEST_CANCEL_AFTER_MS: cancel the run then, as a lock or Cancel would.
+                    string after = Environment.GetEnvironmentVariable("PLUGPASS_TEST_CANCEL_AFTER_MS");
+                    DateTime cancelAt = string.IsNullOrEmpty(after) ? DateTime.MaxValue : DateTime.UtcNow.AddMilliseconds(int.Parse(after));
+                    SiteRunResult r = SiteCheck.Run(root, keys, origins, SiteCheck.DefaultProbe(),
+                        delegate { return DateTime.UtcNow >= cancelAt; }, null);
+                    if (r.Problem != null)
+                    {
+                        return Fail(6, r.Problem);
+                    }
+                    return PrintSites(r.State ?? SiteStore.Load(root, keys, out status), origins, r.FileStatus, r);
+                }
+                if (command == "site-weekly")
+                {
+                    string problem = SiteCheck.SetWeekly(root, keys, StdIn.ReadLine() == "on", out state);
+                    if (problem != null)
+                    {
+                        return Fail(6, problem);
+                    }
+                    return PrintSites(state, origins, SiteFileStatus.Ok, null);
+                }
+                state = SiteStore.Load(root, keys, out status);
+                return PrintSites(state, origins, status, null);
+            }
+            finally
+            {
+                keys.Clear();
+            }
+        }
+
+        private static int PrintSites(SiteState s, List<string> origins, SiteFileStatus status, SiteRunResult run)
+        {
+            Dictionary<string, object> doc = new Dictionary<string, object>();
+            doc["status"] = status.ToString().ToLowerInvariant();
+            doc["weekly"] = s.Weekly;
+            doc["lastValidRun"] = s.LastValidRun.HasValue ? SiteTime(s.LastValidRun.Value) : null;
+            doc["lastAttempt"] = s.LastAttempt.HasValue ? SiteTime(s.LastAttempt.Value) : null;
+            doc["lastAttemptValid"] = s.LastAttemptValid;
+            doc["due"] = SiteCheck.IsDue(s, SiteCheck.Now());
+            Dictionary<string, object> hosts = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, HostHistory> kv in s.Hosts)
+            {
+                Dictionary<string, object> h = new Dictionary<string, object>();
+                h["firstFail"] = SiteTime(kv.Value.FirstFail);
+                List<object> days = new List<object>();
+                foreach (DateTime d in kv.Value.FailDays)
+                {
+                    days.Add(d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+                }
+                h["failDays"] = days;
+                hosts[kv.Key] = h;
+            }
+            doc["hosts"] = hosts;
+            Dictionary<string, object> gone = new Dictionary<string, object>();
+            foreach (string origin in origins)
+            {
+                string host = SiteHosts.For(origin);
+                DateTime? since = SiteCheck.GoneSince(s, host);
+                if (since.HasValue)
+                {
+                    gone[host] = SiteTime(since.Value);
+                }
+            }
+            doc["gone"] = gone;
+            if (run != null)
+            {
+                Dictionary<string, object> m = new Dictionary<string, object>();
+                m["cancelled"] = run.Cancelled;
+                m["valid"] = run.Valid;
+                m["checked"] = run.Checked;
+                m["skipped"] = run.Skipped;
+                Dictionary<string, object> results = new Dictionary<string, object>();
+                foreach (KeyValuePair<string, SiteResult> kv in run.Results)
+                {
+                    results[kv.Key] = kv.Value.ToString().ToLowerInvariant();
+                }
+                m["results"] = results;
+                doc["run"] = m;
+            }
+            Console.WriteLine(Json.Write(doc));
+            return 0;
+        }
+
+        private static string SiteTime(DateTime utc)
+        {
+            return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // Unlocks the drive's key file with the PIN (counting the try, as the PIN window does).

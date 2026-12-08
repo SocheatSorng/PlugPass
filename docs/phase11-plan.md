@@ -1,6 +1,12 @@
 # Phase 11 plan: site checks for saved logins
 
-Status: planned 2026-12-09; waiting for the owner's decisions below before task 1.
+Status: tasks 1-3 done 2026-12-09 (the owner said to do all tasks at once; decision 1 not yet answered,
+so no real network request has been made). Next: checkpoint A.
+
+**As built, task 1:** the local test listener is plain http (`PLUGPASS_PROBE_LOCAL`), not a self-signed
+https one: a test certificate would mean a private key in the repo or the Windows certificate store.
+TLS failures are covered by the classification table (`site-classify`), which feeds the probe's
+`WebExceptionStatus` mapping directly.
 Spec: [spec-site-checks.md](spec-site-checks.md). Intent: [intent/site-checks.md](intent/site-checks.md).
 Builds on phase 7 (vault, Saved logins window) and phase 6 (long-running helper, `LoginSession`),
 which stay as they are.

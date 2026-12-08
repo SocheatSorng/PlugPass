@@ -452,6 +452,14 @@ namespace PlugPass
             }
             Reload(); // keep what another window saved since this one opened
             List<LoginEntry> entries = Entries;
+            // The site-check file is keyed from V: read it now, write it again under the new V below.
+            SiteKeys oldSiteKeys = SiteKeys();
+            SiteFileStatus siteStatus = SiteFileStatus.Missing;
+            SiteState sites = oldSiteKeys == null ? null : SiteStore.Load(_root, oldSiteKeys, out siteStatus);
+            if (oldSiteKeys != null)
+            {
+                oldSiteKeys.Clear();
+            }
             byte[] v = KeyFile.Random(VaultKeyLength);
             SetKey(v); // forgets the old vault key
             Clear(v);
@@ -466,6 +474,27 @@ namespace PlugPass
                 Array.Clear(_header, WrapBOffset, WrapLength);
             }
             Save(true);
+            if (siteStatus == SiteFileStatus.Ok)
+            {
+                SiteKeys newSiteKeys = SiteKeys();
+                if (newSiteKeys != null)
+                {
+                    try
+                    {
+                        SiteStore.Write(_root, newSiteKeys, sites); // best effort: the logins are saved
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                    finally
+                    {
+                        newSiteKeys.Clear();
+                    }
+                }
+            }
         }
 
         // Links the vault to a (new) drive key: rewrites wrap B and the key ID and saves; wrap A is
@@ -480,6 +509,33 @@ namespace PlugPass
             }
             SetMasterWrap(keyId, master);
             Save(true);
+        }
+
+        // The keys of the drive's site-check file (SiteStore), derived from V; null while locked or
+        // before the first save gave the vault an ID. The caller clears them. A Lock() on another
+        // thread while this runs gives null, never keys made from a half-cleared V.
+        internal SiteKeys SiteKeys()
+        {
+            byte[] v = _v;
+            string id = _vaultId;
+            if (v == null || id == null)
+            {
+                return null;
+            }
+            byte[] copy = (byte[])v.Clone();
+            try
+            {
+                byte[] now = _v;
+                if (now == null || IsZero(copy, 0, copy.Length) || !Bytes.FixedTimeEquals(copy, now))
+                {
+                    return null;
+                }
+                return SiteStore.KeysFrom(copy, id);
+            }
+            finally
+            {
+                Clear(copy);
+            }
         }
 
         // Re-reads the entries from the drive (another window may have changed them). Call while
