@@ -63,7 +63,8 @@ namespace PlugPass
         private const int LockTimeoutMs = 30 * 1000;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("PPSITES1");
 
-        internal const string NewerNotice = "Site checks on this drive were set up by a newer PlugPass. Update PlugPass to use them here.";
+        internal const string NewerNotice = "Site checks on this drive were set up by a newer PlugPass. Update PlugPass to use them here, "
+            + "or delete PlugPass\\plugpass.ppsites on the drive to start them again (your saved logins stay as they are).";
 
         internal static string PathFor(string root)
         {
@@ -115,7 +116,12 @@ namespace PlugPass
                     status = SiteFileStatus.Damaged;
                     return null;
                 }
-                all = File.ReadAllBytes(path);
+                all = ReadCapped(path);
+                if (all == null)
+                {
+                    status = SiteFileStatus.Damaged; // grew past the limit since it was measured
+                    return null;
+                }
             }
             catch (IOException)
             {
@@ -130,10 +136,49 @@ namespace PlugPass
             return Parse(all, keys, out status);
         }
 
+        // At most MaxFileBytes, read from one open handle; null when the file is larger.
+        private static byte[] ReadCapped(string path)
+        {
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                byte[] buf = new byte[MaxFileBytes + 1];
+                int read = 0;
+                int n;
+                while (read < buf.Length && (n = fs.Read(buf, read, buf.Length - read)) > 0)
+                {
+                    read += n;
+                }
+                if (read > MaxFileBytes)
+                {
+                    return null;
+                }
+                byte[] all = new byte[read];
+                Buffer.BlockCopy(buf, 0, all, 0, read);
+                return all;
+            }
+        }
+
+        // Keys a concurrent Clear() zeroed must never encrypt or check anything.
+        private static bool Usable(SiteKeys keys)
+        {
+            return keys != null && keys.Enc != null && keys.Mac != null && keys.VaultId != null
+                && !IsZero(keys.Enc) && !IsZero(keys.Mac);
+        }
+
+        private static bool IsZero(byte[] b)
+        {
+            int any = 0;
+            foreach (byte x in b)
+            {
+                any |= x;
+            }
+            return any == 0;
+        }
+
         internal static SiteState Parse(byte[] all, SiteKeys keys, out SiteFileStatus status)
         {
             status = SiteFileStatus.Damaged;
-            if (all.Length < HeaderLength || all.Length > MaxFileBytes)
+            if (all.Length < HeaderLength || all.Length > MaxFileBytes || !Usable(keys))
             {
                 return null;
             }
@@ -149,7 +194,8 @@ namespace PlugPass
                 status = SiteFileStatus.Newer; // its MAC may work differently: don't judge it
                 return null;
             }
-            if (all[VersionOffset] != FormatVersion || all.Length < MinFileBytes)
+            if (all[VersionOffset] != FormatVersion || all.Length < MinFileBytes
+                || all[VersionOffset + 1] != 0 || all[VersionOffset + 2] != 0 || all[VersionOffset + 3] != 0)
             {
                 return null;
             }
@@ -232,6 +278,10 @@ namespace PlugPass
                 {
                     return "Couldn't save the site checks on the drive: " + ex.Message;
                 }
+                catch (InvalidOperationException)
+                {
+                    return "Couldn't save the site checks: too many sites."; // past the JSON limit
+                }
                 state = s;
                 return null;
             }
@@ -240,6 +290,10 @@ namespace PlugPass
         // Writes the state (temp file, flushed, renamed in). Call while holding KeyLock.
         internal static void Write(string root, SiteKeys keys, SiteState s)
         {
+            if (!Usable(keys))
+            {
+                throw new IOException("The site-check keys were cleared (the logins were locked); nothing was saved.");
+            }
             string json = Json.Write(ToJson(s), MaxFileBytes);
             byte[] plain = Bytes.Utf8(json);
             try

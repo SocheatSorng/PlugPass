@@ -277,6 +277,26 @@ test("weekly is off by default; once on it's due weekly, and retried 6 hours aft
   assert.equal(d.state(30).due, false);
 });
 
+test("a probe that throws counts as unknown and never ends the helper", () => {
+  const d = drive(LOGINS);
+  const r = d.run(0, { ...UP, "gone-site.com": "throw" });
+  assert.equal(r.run.results["gone-site.com"], "unknown");
+  assert.equal(r.run.valid, true);
+});
+
+test("a check file with nonzero reserved bytes is damaged", () => {
+  const d = drive(LOGINS);
+  d.run(0, GONE);
+  const buf = readFileSync(sitesPath(d.root));
+  const { doc } = nodeReadSites(buf, d.v);
+  const bad = nodeWriteSites(d.root, d.v, vaultId(d.root, d.v), doc);
+  bad[10] = 1; // reserved, inside the MAC: re-MAC so only the reserved byte is wrong
+  const body = bad.subarray(0, bad.length - 32);
+  hmac(hmac(d.v, "PlugPass site checks mac v1"), body).copy(bad, bad.length - 32);
+  writeFileSync(sitesPath(d.root), bad);
+  assert.equal(d.state().status, "damaged");
+});
+
 test("a cancelled run (lock, Cancel) keeps nothing", () => {
   const d = drive(LOGINS);
   const r = d.run(0, GONE, {

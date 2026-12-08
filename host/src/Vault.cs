@@ -489,6 +489,9 @@ namespace PlugPass
                     catch (UnauthorizedAccessException)
                     {
                     }
+                    catch (InvalidOperationException)
+                    {
+                    }
                     finally
                     {
                         newSiteKeys.Clear();
@@ -516,27 +519,18 @@ namespace PlugPass
         // thread while this runs gives null, never keys made from a half-cleared V.
         internal SiteKeys SiteKeys()
         {
-            byte[] v = _v;
-            string id = _vaultId;
-            if (v == null || id == null)
+            lock (_keySync)
             {
-                return null;
-            }
-            byte[] copy = (byte[])v.Clone();
-            try
-            {
-                byte[] now = _v;
-                if (now == null || IsZero(copy, 0, copy.Length) || !Bytes.FixedTimeEquals(copy, now))
+                if (_v == null || _vaultId == null || IsZero(_v, 0, _v.Length))
                 {
                     return null;
                 }
-                return SiteStore.KeysFrom(copy, id);
-            }
-            finally
-            {
-                Clear(copy);
+                return SiteStore.KeysFrom(_v, _vaultId);
             }
         }
+
+        // Guards _v / _encKey / _macKey between Lock() (any thread) and SiteKeys().
+        private readonly object _keySync = new object();
 
         // Re-reads the entries from the drive (another window may have changed them). Call while
         // holding KeyLock. IOException when the vault can no longer be read with this key.
@@ -725,13 +719,16 @@ namespace PlugPass
         // Forgets the keys and the entries.
         internal void Lock()
         {
-            Clear(_v);
-            Clear(_encKey);
-            Clear(_macKey);
-            _v = null;
-            _encKey = null;
-            _macKey = null;
-            Entries = null;
+            lock (_keySync)
+            {
+                Clear(_v);
+                Clear(_encKey);
+                Clear(_macKey);
+                _v = null;
+                _encKey = null;
+                _macKey = null;
+                Entries = null;
+            }
         }
 
         // New salt and wrap A, both made before either goes into the header.
@@ -1141,12 +1138,15 @@ namespace PlugPass
 
         private void SetKey(byte[] vaultKey)
         {
-            Lock();
-            _v = (byte[])vaultKey.Clone();
-            using (HMACSHA256 h = new HMACSHA256(vaultKey))
+            lock (_keySync)
             {
-                _encKey = h.ComputeHash(Bytes.Utf8("PlugPass vault enc v1"));
-                _macKey = h.ComputeHash(Bytes.Utf8("PlugPass vault mac v1"));
+                Lock();
+                _v = (byte[])vaultKey.Clone();
+                using (HMACSHA256 h = new HMACSHA256(vaultKey))
+                {
+                    _encKey = h.ComputeHash(Bytes.Utf8("PlugPass vault enc v1"));
+                    _macKey = h.ComputeHash(Bytes.Utf8("PlugPass vault mac v1"));
+                }
             }
         }
 

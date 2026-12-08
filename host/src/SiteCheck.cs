@@ -59,6 +59,10 @@ namespace PlugPass
             {
                 return null;
             }
+            if (!u.IsDefaultPort && u.Port < 1024)
+            {
+                return null; // a low port other than 443 is some other service, not a website
+            }
             return u.IsDefaultPort ? name : name + ":" + u.Port.ToString(CultureInfo.InvariantCulture);
         }
 
@@ -143,11 +147,16 @@ namespace PlugPass
         static HttpSiteProbe()
         {
             // An exe without a target-framework attribute gets .NET's old defaults (SSL 3 / TLS 1.0).
+            // SystemDefault (0, .NET 4.7+) lets Windows choose (TLS 1.2, and 1.3 where Windows has it).
             try
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // + TLS 1.3
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)0;
             }
             catch (NotSupportedException)
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            }
+            catch (ArgumentException)
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             }
@@ -175,8 +184,98 @@ namespace PlugPass
             {
                 return SiteResult.Unknown; // never asked about: SiteHosts.For filters these out
             }
+            bool proxied = IsProxied(url);
             SiteResult dns = LookUp(name);
-            return dns == SiteResult.Up ? Head(url) : dns;
+            if (dns != SiteResult.Up)
+            {
+                // Behind a proxy, local DNS may not know outside names that the proxy can reach.
+                return proxied ? SiteResult.Unknown : dns;
+            }
+            // A blocking resolver's sinkhole (0.0.0.0, 127.0.0.1) or a name pointing into the LAN: never
+            // probed (no request to internal services) and never counted as gone.
+            IPAddress[] addresses;
+            try
+            {
+                addresses = Dns.GetHostAddresses(name);
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                return SiteResult.Unknown;
+            }
+            catch (ArgumentException)
+            {
+                return SiteResult.Unknown;
+            }
+            if (addresses.Length == 0)
+            {
+                return SiteResult.Unknown;
+            }
+            foreach (IPAddress a in addresses)
+            {
+                if (!IsPublicAddress(a))
+                {
+                    return SiteResult.Unknown;
+                }
+            }
+            return Head(url, proxied);
+        }
+
+        // False for addresses a public website never has: unspecified, loopback, private, link-local,
+        // carrier-grade NAT, multicast and reserved ranges (IPv4, IPv4-mapped and IPv6).
+        internal static bool IsPublicAddress(IPAddress a)
+        {
+            if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && a.IsIPv4MappedToIPv6)
+            {
+                a = a.MapToIPv4();
+            }
+            byte[] b = a.GetAddressBytes();
+            if (b.Length == 4)
+            {
+                return !(b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224
+                    || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
+                    || (b[0] == 169 && b[1] == 254)
+                    || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                    || (b[0] == 192 && b[1] == 168)
+                    || (b[0] == 192 && b[1] == 0 && b[2] == 0)
+                    || (b[0] == 198 && (b[1] == 18 || b[1] == 19)));
+            }
+            if (b.Length == 16)
+            {
+                bool allZero = true;
+                for (int i = 0; i < 15; i++)
+                {
+                    allZero &= b[i] == 0;
+                }
+                if (allZero && (b[15] == 0 || b[15] == 1))
+                {
+                    return false; // :: and ::1
+                }
+                return !((b[0] & 0xfe) == 0xfc       // fc00::/7 unique local
+                    || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) // fe80::/10 link-local
+                    || b[0] == 0xff                   // multicast
+                    || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8)); // documentation
+            }
+            return false;
+        }
+
+        // True when the system proxy (not bypassed) carries this request; true when unsure, so only an
+        // HTTP answer counts.
+        private static bool IsProxied(string url)
+        {
+            try
+            {
+                IWebProxy proxy = WebRequest.DefaultWebProxy;
+                Uri u = new Uri(url);
+                return proxy != null && !proxy.IsBypassed(u);
+            }
+            catch (InvalidOperationException)
+            {
+                return true; // includes WebException: an automatic proxy script that failed
+            }
+            catch (UriFormatException)
+            {
+                return true;
+            }
         }
 
         // Up when the name has an address, Failed when DNS says it doesn't exist (or has no address),
@@ -240,6 +339,11 @@ namespace PlugPass
         // One HEAD request: no redirects, cookies, credentials, Referer, body or cache.
         private static SiteResult Head(string url)
         {
+            return Head(url, IsProxied(url));
+        }
+
+        private static SiteResult Head(string url, bool proxied)
+        {
             HttpWebRequest r;
             try
             {
@@ -265,17 +369,6 @@ namespace PlugPass
             r.UserAgent = UserAgent;
             r.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
             r.AutomaticDecompression = DecompressionMethods.None;
-            bool proxied = false;
-            try
-            {
-                proxied = r.Proxy != null && !r.Proxy.IsBypassed(r.RequestUri);
-            }
-            catch (InvalidOperationException)
-            {
-                // includes WebException (an automatic proxy script that failed): unsure, so only an
-                // HTTP answer counts, as behind a proxy
-                proxied = true;
-            }
             try
             {
                 using (HttpWebResponse resp = (HttpWebResponse)r.GetResponse())
@@ -521,11 +614,26 @@ namespace PlugPass
                     {
                         return;
                     }
-                    results[i] = probe.Probe(hosts[i]);
+                    // Nothing thrown here may end the helper (it is also the browser's native host).
+                    try
+                    {
+                        results[i] = probe.Probe(hosts[i]);
+                    }
+                    catch (Exception)
+                    {
+                        results[i] = SiteResult.Unknown;
+                    }
                     int d = Interlocked.Increment(ref done);
                     if (progress != null)
                     {
-                        progress(d, hosts.Count);
+                        try
+                        {
+                            progress(d, hosts.Count);
+                        }
+                        catch (Exception)
+                        {
+                            // a window closing mid-check: the results still count
+                        }
                     }
                 }
             };
@@ -663,6 +771,10 @@ namespace PlugPass
             if (!_answers.TryGetValue(host, out a))
             {
                 return SiteResult.Unknown;
+            }
+            if ((a as string) == "throw")
+            {
+                throw new ArgumentException("test: a probe that throws");
             }
             return (a as string) == "up" ? SiteResult.Up : (a as string) == "failed" ? SiteResult.Failed : SiteResult.Unknown;
         }

@@ -51,6 +51,9 @@ test("only public https names are checked; local and private names never are", (
     ["https://github.com", "github.com"],
     ["https://accounts.example.co.uk", "accounts.example.co.uk"],
     ["https://shop.example.com:8443", "shop.example.com:8443"],
+    ["https://mail.example.com:22", "skip"], // a low port other than 443: some other service
+    ["https://ssh-box.example.com:1023", "skip"],
+    ["https://app.example.com:1024", "app.example.com:1024"],
     ["https://GitHub.COM", "github.com"],
     ["https://bücher.de", "xn--bcher-kva.de"],
     ["https://192.168.1.1", "skip"],
@@ -196,8 +199,50 @@ test("a server that never answers fails after the 10-second timeout", async () =
   }
 });
 
+test("a name that resolves to a sinkhole or a LAN address is never probed and never fails", () => {
+  const table = [
+    ["0.0.0.0", "private"], // blocking resolvers (Pi-hole style)
+    ["127.0.0.1", "private"],
+    ["10.1.2.3", "private"],
+    ["172.16.0.1", "private"],
+    ["172.31.255.255", "private"],
+    ["192.168.1.1", "private"],
+    ["169.254.10.10", "private"],
+    ["100.64.0.1", "private"],
+    ["224.0.0.1", "private"],
+    ["255.255.255.255", "private"],
+    ["::", "private"],
+    ["::1", "private"],
+    ["fd12:3456::1", "private"],
+    ["fe80::1", "private"],
+    ["ff02::1", "private"],
+    ["::ffff:192.168.1.1", "private"],
+    ["2001:db8::1", "private"],
+    ["8.8.8.8", "public"],
+    ["172.32.0.1", "public"],
+    ["100.128.0.1", "public"],
+    ["140.82.112.3", "public"],
+    ["2606:4700::6810:84e5", "public"],
+    ["::ffff:140.82.112.3", "public"],
+  ];
+  const r = lines(
+    ["site-address"],
+    table.map((t) => t[0]),
+  );
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(
+    r.out.map((x, i) => [table[i][0], x]),
+    table,
+  );
+});
+
 test("the real build has none of the site-check test commands", () => {
-  for (const args of [["site-hosts"], ["site-classify"], ["site-probe", "127.0.0.1:1"]]) {
+  for (const args of [
+    ["site-hosts"],
+    ["site-classify"],
+    ["site-address"],
+    ["site-probe", "127.0.0.1:1"],
+  ]) {
     const r = lines(args, ["https://github.com"], realExe);
     assert.equal(r.code, 2, args[0]);
   }

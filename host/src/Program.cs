@@ -191,6 +191,16 @@ namespace PlugPass
                 }
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "site-address")
+            {
+                // stdin: one IP address per line; prints "public" or "private" (never probed).
+                string line;
+                while ((line = StdIn.ReadLine()) != null)
+                {
+                    Console.WriteLine(HttpSiteProbe.IsPublicAddress(System.Net.IPAddress.Parse(line)) ? "public" : "private");
+                }
+                return 0;
+            }
             if (args.Length == 2 && args[0] == "site-probe")
             {
                 // The real probe of one host (the tests aim it at a local listener only).

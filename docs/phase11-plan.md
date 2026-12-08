@@ -168,6 +168,30 @@ Version bump (helper only; the extension doesn't change), release zip, fold the 
 | Sites behind a proxy can never be marked gone (except NXDOMAIN) | Low | Accepted: missed marks are better than false ones; the user guide says so |
 | Old PlugPass (1.0.0) on another PC | Low | It ignores the new file; the vault format is unchanged |
 
+## Checkpoint A review (2026-12-09)
+
+Security review (security-auditor agent): no must-fix. All should-fix items and nits fixed, with tests
+unless noted:
+- **A live site could look gone** behind a blocking resolver (0.0.0.0 / 127.0.0.1 answers), or through a
+  name that points into the LAN. The probe now resolves the name and checks every address: a sinkhole,
+  private, loopback, link-local, CGNAT, multicast or reserved address gives `Unknown` and no request at
+  all, so it's never probed and never gone. Behind a proxy, a local DNS failure is `Unknown`.
+  **Left as is:** a filtering resolver that answers "no such name" for a live site, or someone on the
+  network blocking a few chosen sites, can still mark a site gone after 2 weeks. The mark is only a
+  hint: the window says to open the site before deleting, and nothing is ever deleted for the owner.
+- Ports below 1024 other than 443 are not checked (some other service, not a website).
+- An exception in a probe or in the progress callback can no longer end the helper (it is also the
+  browser's native host): that site counts as `Unknown`.
+- The check file refuses keys a concurrent Lock() zeroed (write and read); `Vault.SiteKeys` and
+  `Vault.Lock` now share a lock, so no half-cleared key is ever used.
+- TLS: `SecurityProtocol` set to the system default (Windows picks TLS 1.2/1.3), not a forced flag set.
+  **Not yet proven on a real https site** (decision 1).
+- A state too large for the JSON limit returns "too many sites" instead of crashing; the file is read
+  through one size-capped handle; the reserved header bytes must be 0; the "newer PlugPass" notice says
+  that deleting `plugpass.ppsites` starts site checks again.
+- A passphrase change that can't rewrite the check file (drive pulled) leaves it unreadable: site checks
+  then start again "off, no history". The user guide says so.
+
 ## Decisions for the owner
 
 1. **One real network smoke test in task 1.** *Recommended:* yes. Claude runs the test-build
