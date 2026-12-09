@@ -79,6 +79,9 @@ test("the limits the guide quotes are the ones in the code", () => {
     [`at least ${constant("Passphrase.cs", "MinLength")} characters`, "passphrase length"],
     [`${constant("CreateVaultForm.cs", "Seconds")} seconds`, "clipboard"],
     [`up to ${constant("VaultUnlock.cs", "MaxWaitSeconds")} seconds`, "passphrase back-off"],
+    [`on ${constant("SiteCheck.cs", "GoneFailDays")} different days`, "site checks: failed days"],
+    [`at least ${constant("SiteCheck.cs", "GoneSpanDays")} days`, "site checks: span"],
+    [`every ${constant("SiteCheck.cs", "WeeklyDays")} days`, "site checks: weekly"],
   ];
   for (const [text, what] of claims) {
     assert.ok(guide.includes(text), `${what}: the guide should say "${text}"`);
@@ -98,6 +101,7 @@ test("file names and the release zip in the docs are the ones PlugPass uses", ()
     '"PlugPass-backup-"',
     '".ppbackup"',
     '"plugpass.ppvault"',
+    '"plugpass.ppsites"',
     '"Programs"',
     '"extension"',
   ]) {
@@ -106,6 +110,7 @@ test("file names and the release zip in the docs are the ones PlugPass uses", ()
   for (const text of [
     "PlugPass-backup-<date>.ppbackup",
     "PlugPass\\plugpass.ppvault",
+    "PlugPass\\plugpass.ppsites",
     "%LOCALAPPDATA%\\Programs\\PlugPass\\extension",
   ]) {
     assert.ok(guide.includes(text), text);

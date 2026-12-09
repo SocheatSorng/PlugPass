@@ -66,6 +66,35 @@ function New-FakeVault([bool]$Empty) {
 
 function Get-Field($obj, $name) { $obj.GetType().GetField($name, $flags).GetValue($obj) }
 
+# Site checks (phase 11): writes a FAKE check file next to the fake vault, as if checks had run.
+#   gone: hosts that look gone (3 failed days over 2+ weeks); weekly: the box; offline: the last check
+#   couldn't reach the internet; newer: a file from a newer PlugPass (version byte 2).
+$stateType = $asm.GetType('PlugPass.SiteState')
+$historyType = $asm.GetType('PlugPass.HostHistory')
+$storeType = $asm.GetType('PlugPass.SiteStore')
+function Set-FakeSiteChecks($root, $vault, [string[]]$Gone = @(), [bool]$Weekly = $true, [bool]$Offline = $false, [bool]$Newer = $false) {
+    $keys = $vaultType.GetMethod('SiteKeys', $flags).Invoke($vault, @())
+    $state = [Activator]::CreateInstance($stateType, $true)
+    $stateType.GetField('Weekly', $flags).SetValue($state, $Weekly)
+    $now = [DateTime]::UtcNow
+    $stateType.GetField('LastValidRun', $flags).SetValue($state, $now.AddDays(-1))
+    $stateType.GetField('LastAttempt', $flags).SetValue($state, $(if ($Offline) { $now } else { $now.AddDays(-1) }))
+    $stateType.GetField('LastAttemptValid', $flags).SetValue($state, -not $Offline)
+    $hosts = $stateType.GetField('Hosts', $flags).GetValue($state)
+    foreach ($h in $Gone) {
+        $hist = [Activator]::CreateInstance($historyType, $true)
+        $historyType.GetField('FirstFail', $flags).SetValue($hist, $now.AddDays(-20))
+        $days = $historyType.GetField('FailDays', $flags).GetValue($hist)
+        foreach ($d in @(-20, -13, -6)) { $days.Add($now.AddDays($d).Date) }
+        $hosts.Add($h, $hist)
+    }
+    $storeType.GetMethod('Write', $flags).Invoke($null, [object[]]@([string]$root, $keys, $state)) | Out-Null
+    if ($Newer) {
+        $path = $storeType.GetMethod('PathFor', $flags).Invoke($null, @([string]$root))
+        $b = [IO.File]::ReadAllBytes($path); $b[8] = 2; [IO.File]::WriteAllBytes($path, $b)
+    }
+}
+
 function Pump { 1..20 | ForEach-Object { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } }
 
 function Shoot($form, $name, [scriptblock]$Prepare, [Drawing.Size]$Size) {
@@ -116,6 +145,27 @@ try {
 
     $v = New-FakeVault $true
     Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'list_empty'
+
+    # Site checks: two sites look gone; the filter on; the last check offline; a newer file.
+    $v = New-FakeVault $false
+    Set-FakeSiteChecks $v[0] $v[1] -Gone @('gitlab.com', 'mail.example.org')
+    Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'sites_gone'
+
+    $v = New-FakeVault $false
+    Set-FakeSiteChecks $v[0] $v[1] -Gone @('gitlab.com', 'mail.example.org')
+    Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'sites_gone_only' {
+        param($f)
+        $f.GetType().GetField('_goneOnly', $flags).SetValue($f, $true)
+        $f.GetType().GetMethod('Fill', $flags).Invoke($f, @()) | Out-Null
+    }
+
+    $v = New-FakeVault $false
+    Set-FakeSiteChecks $v[0] $v[1] -Weekly $false -Offline $true
+    Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'sites_offline'
+
+    $v = New-FakeVault $false
+    Set-FakeSiteChecks $v[0] $v[1] -Newer $true
+    Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'sites_newer'
 
     $v = New-FakeVault $false
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea   # stay on screen at big scales

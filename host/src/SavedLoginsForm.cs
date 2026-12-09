@@ -21,7 +21,24 @@ namespace PlugPass
         private readonly Label _status;
         private readonly Timer _watch;
         private readonly SessionSwitchEventHandler _onSessionSwitch;
-        private bool _lockedOut; // Windows locked or the drive went: the vault key is already gone
+        private volatile bool _lockedOut; // Windows locked or the drive went: the vault key is already gone
+
+        // Site checks (phase 11): off until the owner turns them on; nothing here deletes a login.
+        private readonly Label _goneLine;
+        private readonly LinkLabel _goneFilter;
+        private readonly FlowLayoutPanel _goneRow;
+        private readonly CheckBox _weekly;
+        private readonly Button _checkNow;
+        private readonly Label _siteLine;
+        private SiteState _sites = new SiteState();
+        private SiteFileStatus _siteStatus = SiteFileStatus.Missing;
+        private bool _goneOnly;
+        private bool _settingWeekly; // the box is being set from the file, not clicked
+        private volatile bool _checkCancel;
+        private bool _checking;
+
+        internal const string SiteCheckNote = "Each check asks your DNS provider and each saved site whether the site still exists. "
+            + "It never sends your usernames or passwords.";
 
         internal SavedLoginsForm(string root, Vault vault)
         {
@@ -34,19 +51,24 @@ namespace PlugPass
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
             Padding = new Padding(16);
-            ClientSize = new Size(640, 460);
-            MinimumSize = new Size(520, 420);
+            ClientSize = new Size(720, 560);
+            // Tall enough for the whole button column next to the list, with the "sites look gone"
+            // warning and the site-check block shown; wide enough for "Looks gone since 28 Dec 2026".
+            MinimumSize = new Size(640, 560);
 
             TableLayoutPanel layout = new TableLayoutPanel();
             layout.ColumnCount = 2;
-            layout.RowCount = 3;
+            layout.RowCount = 6;
             layout.Dock = DockStyle.Fill;
             layout.Margin = Padding.Empty;
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // search
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // "N sites look gone"
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // the list
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // weekly box, Check now
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // last check, privacy note
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // status, Close
 
             // The search box runs the full width of the list, so both share their left and right edges.
             TableLayoutPanel searchRow = new TableLayoutPanel();
@@ -70,6 +92,32 @@ namespace PlugPass
             searchRow.Controls.Add(_search, 1, 0);
             layout.Controls.Add(searchRow, 0, 0);
 
+            // Shown only when some sites look gone. A hint, never a verdict: the owner checks the site.
+            // The warning wraps at the list's width and its link sits right under it, on the same left
+            // edge, so the action reads as part of the message.
+            _goneRow = new FlowLayoutPanel();
+            _goneRow.AutoSize = true;
+            _goneRow.FlowDirection = FlowDirection.TopDown;
+            _goneRow.WrapContents = false;
+            _goneRow.Dock = DockStyle.Fill;
+            _goneRow.Margin = new Padding(0, 0, 0, 8);
+            _goneRow.Visible = false;
+            _goneLine = new Label();
+            _goneLine.AutoSize = true;
+            _goneLine.ForeColor = Color.FromArgb(157, 93, 0); // warning orange, readable on the window colour
+            _goneLine.Margin = Padding.Empty;
+            _goneFilter = new LinkLabel();
+            _goneFilter.AutoSize = true;
+            _goneFilter.Margin = new Padding(0, 4, 0, 0);
+            _goneFilter.LinkClicked += delegate
+            {
+                _goneOnly = !_goneOnly;
+                Fill();
+            };
+            _goneRow.Controls.Add(_goneLine);
+            _goneRow.Controls.Add(_goneFilter);
+            layout.Controls.Add(_goneRow, 0, 1);
+
             _list = new ListView();
             _list.View = View.Details;
             _list.FullRowSelect = true;
@@ -81,6 +129,7 @@ namespace PlugPass
             _list.Columns.Add("Site");
             _list.Columns.Add("Username");
             _list.Columns.Add("Changed");
+            _list.Columns.Add("Site check");
             _list.Resize += delegate
             {
                 FitColumns();
@@ -90,9 +139,9 @@ namespace PlugPass
                     // sideways scroll bar until a column width really changes, hence the nudge.
                     _list.BeginInvoke((MethodInvoker)delegate
                     {
-                        if (!_list.IsDisposed && _list.Columns.Count == 3 && _list.Columns[2].Width > 1)
+                        if (!_list.IsDisposed && _list.Columns.Count == 4 && _list.Columns[3].Width > 1)
                         {
-                            _list.Columns[2].Width -= 1;
+                            _list.Columns[3].Width -= 1;
                             FitColumns();
                         }
                     });
@@ -111,7 +160,7 @@ namespace PlugPass
                     EditSelected();
                 }
             };
-            layout.Controls.Add(_list, 0, 1);
+            layout.Controls.Add(_list, 0, 2);
 
             FlowLayoutPanel side = new FlowLayoutPanel();
             side.FlowDirection = FlowDirection.TopDown;
@@ -139,19 +188,56 @@ namespace PlugPass
                 b.Anchor = AnchorStyles.Left | AnchorStyles.Right;
                 side.Controls.Add(b);
             }
-            layout.Controls.Add(side, 1, 1);
+            layout.Controls.Add(side, 1, 2);
+
+            // Site checks: the weekly box on the list's left edge, centred on the Check now button beside
+            // it; the last check and the privacy note under the box, wrapping at the list's width.
+            _weekly = new CheckBox();
+            _weekly.Text = "Check every week whether saved sites still exist (while unlocked)";
+            _weekly.AutoSize = true;
+            _weekly.Anchor = AnchorStyles.Left;
+            _weekly.Margin = new Padding(0, 12, 0, 0);
+            _weekly.CheckedChanged += delegate { SetWeekly(); };
+            layout.Controls.Add(_weekly, 0, 3);
+            _checkNow = NewButton("Check now");
+            _checkNow.Margin = new Padding(12, 12, 0, 0);
+            _checkNow.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _checkNow.Click += delegate { CheckNow(); };
+            layout.Controls.Add(_checkNow, 1, 3);
+
+            FlowLayoutPanel siteBox = new FlowLayoutPanel();
+            siteBox.AutoSize = true;
+            siteBox.FlowDirection = FlowDirection.TopDown;
+            siteBox.WrapContents = false;
+            siteBox.Dock = DockStyle.Fill;
+            siteBox.Margin = new Padding(0, 4, 0, 0);
+            _siteLine = new Label();
+            _siteLine.AutoSize = true;
+            _siteLine.Margin = Padding.Empty;
+            Label note = new Label();
+            note.Text = SiteCheckNote;
+            note.AutoSize = true;
+            note.ForeColor = SystemColors.GrayText;
+            note.Margin = new Padding(0, 4, 0, 0);
+            siteBox.Controls.Add(_siteLine);
+            siteBox.Controls.Add(note);
+            layout.Controls.Add(siteBox, 0, 4);
 
             _status = new Label();
             _status.AutoSize = true;
             _status.Anchor = AnchorStyles.Left;
-            _status.Margin = new Padding(0, 12, 0, 0);
-            layout.Controls.Add(_status, 0, 2);
+            _status.Margin = new Padding(0, 16, 0, 0);
+            layout.Controls.Add(_status, 0, 5);
             Button close = NewButton("Close");
-            close.Margin = new Padding(12, 12, 0, 0);
+            close.Margin = new Padding(12, 16, 0, 0);
             close.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; // as wide as the side buttons
             close.Click += delegate { Close(); };
-            layout.Controls.Add(close, 1, 2);
-            PinForm.SameWidth(add, _edit, _delete, backUp, restore, import, close);
+            layout.Controls.Add(close, 1, 5);
+            PinForm.SameWidth(add, _edit, _delete, backUp, restore, import, _checkNow, close);
+            // Again once the window is scaled for the display: text can grow a little faster than the
+            // buttons, and the column must keep one left and one right edge from Add... down to Close.
+            Load += delegate { PinForm.SameWidth(add, _edit, _delete, backUp, restore, import, _checkNow, close); };
+            _siteNote = note;
 
             Controls.Add(layout);
             CancelButton = close;
@@ -178,12 +264,14 @@ namespace PlugPass
             _watch.Start();
             FormClosed += delegate
             {
+                _checkCancel = true; // a running check stops and keeps nothing
                 SystemEvents.SessionSwitch -= _onSessionSwitch;
                 _watch.Stop();
                 _watch.Dispose();
                 _vault.Lock();
             };
 
+            LoadSites();
             Fill();
             Shown += delegate { _search.Focus(); };
         }
@@ -197,6 +285,7 @@ namespace PlugPass
                 return;
             }
             _lockedOut = true;
+            _checkCancel = true;
             _vault.Lock();
             _list.Items.Clear();
             _search.Enabled = false;
@@ -214,12 +303,35 @@ namespace PlugPass
                 return;
             }
             string selectedId = SelectedId();
+            HashSet<string> goneHosts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (LoginEntry e in _vault.Entries)
+            {
+                string host = SiteHosts.For(e.Origin);
+                if (host != null && SiteCheck.GoneSince(_sites, host) != null)
+                {
+                    goneHosts.Add(host);
+                }
+            }
+            if (goneHosts.Count == 0)
+            {
+                _goneOnly = false;
+            }
             _list.BeginUpdate();
             _list.Items.Clear();
             foreach (LoginEntry e in VaultSetup.Search(_vault.Entries, _search.Text))
             {
-                ListViewItem item = new ListViewItem(new[] { VaultSetup.SiteName(e.Origin), e.Username, ShortDate(e.Updated) });
+                string host = SiteHosts.For(e.Origin);
+                if (_goneOnly && (host == null || !goneHosts.Contains(host)))
+                {
+                    continue;
+                }
+                ListViewItem item = new ListViewItem(new[] { VaultSetup.SiteName(e.Origin), e.Username, ShortDate(e.Updated), SiteCell(host) });
                 item.Tag = e.Id;
+                if (host != null && goneHosts.Contains(host))
+                {
+                    item.UseItemStyleForSubItems = false;
+                    item.SubItems[3].ForeColor = _goneLine.ForeColor;
+                }
                 _list.Items.Add(item);
                 if (e.Id == selectedId)
                 {
@@ -229,12 +341,251 @@ namespace PlugPass
             _list.EndUpdate();
             FitColumns(); // the vertical scroll bar may have come or gone
             int total = _vault.Entries.Count;
-            _status.Text = _search.Text.Trim().Length == 0
+            _status.Text = _goneOnly ? _list.Items.Count + " of " + total + " shown (sites that look gone)"
+                : _search.Text.Trim().Length == 0
                 ? total + (total == 1 ? " saved login" : " saved logins")
                 : _list.Items.Count + " of " + total + " shown";
             _status.ForeColor = SystemColors.ControlText;
+            ShowGone(goneHosts.Count);
             UpdateButtons();
         }
+
+        // The "Site check" cell: when the site started failing if it looks gone; "Not checked" for a
+        // site checks skip (local, http, odd ports) once checks have been used; otherwise empty.
+        private string SiteCell(string host)
+        {
+            if (host == null)
+            {
+                return _sites.LastAttempt.HasValue ? "Not checked" : "";
+            }
+            DateTime? since = SiteCheck.GoneSince(_sites, host);
+            return since.HasValue ? "Looks gone since " + SiteCheck.ShowDate(since.Value) : "";
+        }
+
+        private void ShowGone(int count)
+        {
+            _goneRow.Visible = count > 0;
+            if (count == 0)
+            {
+                return;
+            }
+            _goneLine.Text = (count == 1 ? "1 site looks gone" : count + " sites look gone")
+                + ": no answer for 2 weeks or more. Open the site to check before you delete a login you no longer need.";
+            _goneFilter.Text = _goneOnly ? "Show all logins" : (count == 1 ? "Show only that one" : "Show only those");
+            _goneLine.MaximumSize = new Size(Math.Max(1, _list.Width), 0);
+        }
+
+        // Reads the drive's check file with keys from the unlocked vault (cleared at once).
+        private void LoadSites()
+        {
+            SiteKeys keys = _vault.SiteKeys();
+            if (keys == null)
+            {
+                _sites = new SiteState();
+                _siteStatus = SiteFileStatus.Missing;
+            }
+            else
+            {
+                try
+                {
+                    _sites = SiteStore.Load(_root, keys, out _siteStatus);
+                }
+                finally
+                {
+                    keys.Clear();
+                }
+            }
+            ShowSiteChecks();
+        }
+
+        private void ShowSiteChecks()
+        {
+            bool newer = _siteStatus == SiteFileStatus.Newer;
+            _settingWeekly = true;
+            _weekly.Checked = _sites.Weekly;
+            _settingWeekly = false;
+            _weekly.Enabled = !newer && !_checking;
+            _checkNow.Enabled = !newer;
+            _checkNow.Text = _checking ? "Cancel" : "Check now";
+            _siteNote.Visible = !newer;
+            _siteLine.ForeColor = newer ? Color.FromArgb(196, 43, 28) : SystemColors.ControlText;
+            _siteLine.MaximumSize = new Size(Math.Max(1, _list.Width), 0);
+            _siteNote.MaximumSize = _siteLine.MaximumSize;
+            if (newer)
+            {
+                _siteLine.Text = SiteStore.NewerNotice;
+            }
+            else if (_checking)
+            {
+                // set by the progress callback
+            }
+            else if (_sites.LastAttempt.HasValue && !_sites.LastAttemptValid
+                && (!_sites.LastValidRun.HasValue || _sites.LastAttempt.Value > _sites.LastValidRun.Value))
+            {
+                _siteLine.Text = "The last check couldn't reach the internet (" + SiteCheck.ShowDate(_sites.LastAttempt.Value)
+                    + "), so nothing was marked.";
+            }
+            else if (_sites.LastValidRun.HasValue)
+            {
+                _siteLine.Text = "Last checked " + SiteCheck.ShowDate(_sites.LastValidRun.Value) + ".";
+            }
+            else
+            {
+                _siteLine.Text = "Sites haven't been checked yet.";
+            }
+        }
+
+        private void SetWeekly()
+        {
+            if (_settingWeekly || _lockedOut)
+            {
+                return;
+            }
+            SiteKeys keys = _vault.SiteKeys();
+            if (keys == null)
+            {
+                return;
+            }
+            string problem;
+            SiteState state;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                problem = SiteCheck.SetWeekly(_root, keys, _weekly.Checked, out state);
+            }
+            finally
+            {
+                keys.Clear();
+                Cursor = Cursors.Default;
+            }
+            if (problem != null)
+            {
+                SetStatus(problem, true);
+            }
+            else
+            {
+                _sites = state;
+                _siteStatus = SiteFileStatus.Ok;
+            }
+            ShowSiteChecks(); // back to what the file says when it couldn't be saved
+        }
+
+        // "Check now", or Cancel while one runs. Probes on a background thread; a lock, Cancel or
+        // closing the window stops it and nothing from it is kept.
+        private void CheckNow()
+        {
+            if (_checking)
+            {
+                _checkCancel = true;
+                _checkNow.Enabled = false;
+                return;
+            }
+            if (_lockedOut || _vault.Entries == null)
+            {
+                return;
+            }
+            SiteKeys keys = _vault.SiteKeys();
+            if (keys == null)
+            {
+                SetStatus("Save a login first, then check the sites.", true);
+                return;
+            }
+            List<string> origins = new List<string>();
+            foreach (LoginEntry e in _vault.Entries)
+            {
+                origins.Add(e.Origin);
+            }
+            _checking = true;
+            _checkCancel = false;
+            _siteLine.Text = "Checking the saved sites...";
+            ShowSiteChecks();
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                SiteRunResult r = null;
+                try
+                {
+                    r = SiteCheck.Run(_root, keys, origins, SiteCheck.DefaultProbe(),
+                        delegate { return _checkCancel || _lockedOut; },
+                        delegate(int done, int all)
+                        {
+                            OnUi(delegate { _siteLine.Text = "Checking " + done + " of " + all + " sites..."; });
+                        });
+                }
+                catch (System.IO.IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+                finally
+                {
+                    keys.Clear();
+                }
+                OnUi(delegate { CheckDone(r); });
+            });
+            t.IsBackground = true;
+            t.Name = "PlugPass site check";
+            t.Start();
+        }
+
+        private void CheckDone(SiteRunResult r)
+        {
+            _checking = false;
+            if (r != null && r.State != null)
+            {
+                _sites = r.State;
+                _siteStatus = SiteFileStatus.Ok;
+            }
+            ShowSiteChecks();
+            Fill();
+            if (r == null)
+            {
+                SetStatus("The check stopped: the drive couldn't be read.", true);
+            }
+            else if (r.Problem != null)
+            {
+                SetStatus(r.Problem, true);
+            }
+            else if (r.Cancelled || r.State == null)
+            {
+                SetStatus("Check cancelled. Nothing was changed.", false);
+            }
+            else if (!r.Valid)
+            {
+                SetStatus("Couldn't reach the internet, so nothing was marked. Try again later.", true);
+            }
+            else
+            {
+                int gone = 0;
+                foreach (string host in r.Results.Keys)
+                {
+                    if (SiteCheck.GoneSince(_sites, host) != null)
+                    {
+                        gone++;
+                    }
+                }
+                SetStatus("Checked " + r.Checked + (r.Checked == 1 ? " site" : " sites")
+                    + (r.Skipped > 0 ? " (" + r.Skipped + " not checked)" : "") + ". "
+                    + (gone == 0 ? "None look gone." : gone + (gone == 1 ? " looks gone." : " look gone.")), false);
+            }
+        }
+
+        // Runs on the window's thread, unless the window is gone already.
+        private void OnUi(MethodInvoker action)
+        {
+            try
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke(action);
+                }
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        private Label _siteNote;
 
         // Shares the list's width between the columns, so there is no sideways scrolling at any size or
         // display scale: "Changed" gets what a date needs, Site and Username split the rest. Long
@@ -246,19 +597,49 @@ namespace PlugPass
                 _status.MaximumSize = new Size(Math.Max(1, _list.Width), 0);
             }
             int width = _list.ClientSize.Width;
-            if (width <= 0 || _list.Columns.Count != 3)
+            if (width <= 0 || _list.Columns.Count != 4)
             {
                 return;
             }
             int pad = _list.Font.Height;
             int changed = Math.Max(TextRenderer.MeasureText("Changed", _list.Font).Width,
                 TextRenderer.MeasureText(new DateTime(2026, 12, 28).ToShortDateString(), _list.Font).Width) + pad;
-            int rest = Math.Max(2 * pad, width - changed);
+            // The site-check column gets what its texts need (the longest date when a site looks gone),
+            // so it never cuts a date off; Site and Username keep at least ten lines' height of width.
+            bool anyGone = false;
+            bool anyNotChecked = false;
+            for (int i = 0; i < _list.Items.Count; i++)
+            {
+                ListViewItem item = _list.Items[i];
+                string cell = item != null && item.SubItems.Count > 3 && item.SubItems[3] != null ? item.SubItems[3].Text : null;
+                if (string.IsNullOrEmpty(cell))
+                {
+                    continue;
+                }
+                bool gone = cell.StartsWith("Looks gone since ", StringComparison.Ordinal);
+                anyGone |= gone;
+                anyNotChecked |= !gone;
+            }
+            string longest = anyGone ? "Looks gone since 28 Dec 2026" : anyNotChecked ? "Not checked" : "Site check";
+            int need = Math.Max(TextRenderer.MeasureText("Site check", _list.Font).Width,
+                TextRenderer.MeasureText(longest, _list.Font).Width) + pad;
+            int check = Math.Max(Math.Min(need, width / 3), Math.Min(need, width - changed - 10 * pad));
+            int rest = Math.Max(2 * pad, width - changed - check);
             int site = rest * 55 / 100;
             _list.Columns[0].Width = site;
             _list.Columns[1].Width = rest - site;
+            _list.Columns[2].Width = changed;
             // A hair less than the full width: exactly full can bring a sideways scroll bar.
-            _list.Columns[2].Width = Math.Max(pad, width - rest - 2);
+            _list.Columns[3].Width = Math.Max(pad, width - rest - changed - 2);
+            if (_goneLine != null && _siteLine != null) // null while the constructor is still building
+            {
+                _goneLine.MaximumSize = new Size(Math.Max(1, _list.Width), 0);
+                _siteLine.MaximumSize = _goneLine.MaximumSize;
+                if (_siteNote != null)
+                {
+                    _siteNote.MaximumSize = _goneLine.MaximumSize;
+                }
+            }
         }
 
         private void UpdateButtons()
@@ -578,6 +959,39 @@ namespace PlugPass
                 EditSelected();
             }
         }
+
+        // Test build only (vault-window-site-test): what the site checks show, one fact per line.
+        internal bool TestChecking
+        {
+            get { return _checking; }
+        }
+
+        internal void TestCheckNow()
+        {
+            CheckNow();
+        }
+
+        internal void TestToggleGoneOnly()
+        {
+            _goneOnly = !_goneOnly;
+            Fill();
+        }
+
+        internal string TestSiteReport()
+        {
+            System.Text.StringBuilder s = new System.Text.StringBuilder();
+            s.AppendLine("weekly " + _weekly.Checked);
+            s.AppendLine("check-now " + _checkNow.Enabled + " " + _checkNow.Text);
+            s.AppendLine("site-line " + _siteLine.Text);
+            s.AppendLine("gone-line " + (_goneRow.Visible ? _goneLine.Text : "-"));
+            s.AppendLine("filter " + (_goneRow.Visible ? _goneFilter.Text : "-"));
+            s.AppendLine("status " + _status.Text);
+            foreach (ListViewItem item in _list.Items)
+            {
+                s.AppendLine("row " + item.SubItems[0].Text + "|" + item.SubItems[3].Text);
+            }
+            return s.ToString();
+        }
 #endif
 
         private static string ShortDate(string iso)
@@ -593,6 +1007,9 @@ namespace PlugPass
             Button b = new Button();
             b.Text = text;
             b.AutoSize = true;
+            // Shrinks back too: with GrowOnly a stretched button reports its stretched width as its
+            // preferred width, and the button column would keep growing into the list.
+            b.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             b.MinimumSize = new Size(88, 28);
             b.Margin = new Padding(0, 0, 0, 8);
             return b;

@@ -544,7 +544,7 @@ namespace PlugPass
         private static readonly string[] VaultCommands =
         {
             "vault-create", "vault-list", "vault-add", "vault-update", "vault-delete", "vault-passphrase", "vault-link",
-            "vault-search", "vault-window-lock-test", "site-check", "site-state", "site-weekly",
+            "vault-search", "vault-window-lock-test", "vault-window-site-test", "site-check", "site-state", "site-weekly",
         };
 
         // Test build only (the Saved logins window replaces these in task 6). Secrets come on stdin,
@@ -571,6 +571,10 @@ namespace PlugPass
         //   site-check <dir>         open                one "Check now"; prints the state and the run
         //   site-state <dir>         open                prints the decrypted check file
         //   site-weekly <dir>        open, on|off        turns the weekly check on or off
+        //   vault-window-site-test <dir> open, show|filter|check|lock
+        //                            Saved logins window off-screen: prints its site-check lines and
+        //                            rows (filter: with "Show only those"; check: after Check now;
+        //                            lock: Windows locks while Check now runs)
         private static readonly string[] BackupCommands = { "vault-backup", "vault-restore", "vault-import-csv" };
 
         private static int VaultCommand(string command, string root)
@@ -622,6 +626,10 @@ namespace PlugPass
                 if (command == "vault-window-lock-test")
                 {
                     return WindowLockTest(root, vault);
+                }
+                if (command == "vault-window-site-test")
+                {
+                    return WindowSiteTest(root, vault, StdIn.ReadLine());
                 }
                 if (command.StartsWith("site-", StringComparison.Ordinal))
                 {
@@ -884,6 +892,72 @@ namespace PlugPass
             giveUp.Stop();
             Console.WriteLine("edit-open " + f.TestEditWasOpen + " vault-locked " + (vault.Entries == null)
                 + " windows-left " + System.Windows.Forms.Application.OpenForms.Count);
+            return 0;
+        }
+
+        // Shows the Saved logins window off-screen and prints what its site checks show, after one
+        // action: show (as opened), filter ("Show only those"), check (Check now, until it ends) or
+        // lock (Windows locks while Check now runs).
+        private static int WindowSiteTest(string root, Vault vault, string mode)
+        {
+            System.Windows.Forms.Application.EnableVisualStyles();
+            SavedLoginsForm f = new SavedLoginsForm(root, vault);
+            f.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+            f.Location = new System.Drawing.Point(-4000, -4000);
+            f.ShowInTaskbar = false;
+            System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+            poll.Interval = 50;
+            int ticks = 0;
+            bool started = false;
+            poll.Tick += delegate
+            {
+                ticks++;
+                if (mode == "show" || mode == "filter")
+                {
+                    if (mode == "filter")
+                    {
+                        f.TestToggleGoneOnly();
+                    }
+                    poll.Stop();
+                    Console.Write(f.TestSiteReport());
+                    f.Close();
+                }
+                else if (!started)
+                {
+                    started = true;
+                    f.TestCheckNow();
+                }
+                else if (mode == "lock")
+                {
+                    if (ticks == 6)
+                    {
+                        Console.WriteLine("checking " + f.TestChecking);
+                        f.LockOut();
+                        poll.Stop();
+                    }
+                }
+                else if (!f.TestChecking)
+                {
+                    poll.Stop();
+                    Console.Write(f.TestSiteReport());
+                    f.Close();
+                }
+                if (ticks > 400)
+                {
+                    Console.WriteLine("timeout");
+                    Environment.Exit(9);
+                }
+            };
+            f.Shown += delegate { poll.Start(); };
+            System.Windows.Forms.Application.Run(f);
+            poll.Stop();
+            if (mode == "lock")
+            {
+                // Give the check's thread time to see the lock and stop without writing.
+                System.Threading.Thread.Sleep(1500);
+                Console.WriteLine("vault-locked " + (vault.Entries == null) + " windows-left "
+                    + System.Windows.Forms.Application.OpenForms.Count);
+            }
             return 0;
         }
 

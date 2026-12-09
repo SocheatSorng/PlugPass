@@ -168,6 +168,17 @@ Version bump (helper only; the extension doesn't change), release zip, fold the 
 | Sites behind a proxy can never be marked gone (except NXDOMAIN) | Low | Accepted: missed marks are better than false ones; the user guide says so |
 | Old PlugPass (1.0.0) on another PC | Low | It ignores the new file; the vault format is unchanged |
 
+## Changelog entry for task 7 (release)
+
+Added at release, because `tests/release.test.js` needs the top heading to be the released version:
+
+- **Site checks:** Saved logins can mark the logins whose website seems to be gone (no answer on 3
+  days over at least 2 weeks), so you can tidy them up. Off until you turn it on: "Check now", or a
+  weekly check while your logins are unlocked. It sends one DNS lookup and one request per site, never
+  usernames or passwords, never contacts sites on your own network, and never deletes a login. The
+  setting and history are kept encrypted on the drive in `plugpass.ppsites`; the vault's format is
+  unchanged.
+
 ## Checkpoint A review (2026-12-09)
 
 Security review (security-auditor agent): no must-fix. All should-fix items and nits fixed, with tests

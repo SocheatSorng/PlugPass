@@ -128,6 +128,29 @@ PlugPass offers to link it so the PIN works again. A wrong passphrase makes the 
 The logins are kept encrypted on the drive in `PlugPass\plugpass.ppvault`, with a backup copy next to
 it.
 
+### Site checks: which saved sites still exist?
+
+Sites close down and domains lapse. PlugPass can mark the logins whose site seems to be gone, so you
+can tidy them up. It is off until you turn it on, and it never deletes or changes a login.
+
+- **Check now** checks every saved site once. **Check every week whether saved sites still exist
+  (while unlocked)** checks again every 7 days, quietly, while your logins are unlocked and the
+  browser is open.
+- A site that didn't answer on 3 different days over at least 14 days shows **Looks gone since** the
+  day it first failed, and a line above the list says how many **sites look gone**. **Show only
+  those** lists just them. Open the site yourself before you delete its login: a filtering DNS
+  service, a blocked network or a long outage can make a live site look gone for a while.
+- One answer from the site clears the mark. A check that couldn't reach the internet marks nothing.
+- Sites on your own network (a router at `https://192.168.1.1`, `https://nas.local`) and odd ports
+  show **Not checked** and are never contacted.
+- Privacy: each check asks your DNS provider and each saved site whether the site exists, so they
+  learn that this PC knows that site. It never sends your usernames or passwords, cookies or anything
+  else.
+
+The setting and the check history are kept encrypted on the drive in `PlugPass\plugpass.ppsites`, so
+they follow the drive to other PCs. They are not part of backups. If the drive is pulled out while you
+change the vault passphrase, site checks may start again from off.
+
 ## 6. Back up, restore and import
 
 A backup protects your saved logins if the drive is lost or breaks. In **Saved logins**:
