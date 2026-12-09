@@ -146,11 +146,14 @@ namespace PlugPass
 
         static HttpSiteProbe()
         {
-            // An exe without a target-framework attribute gets .NET's old defaults (SSL 3 / TLS 1.0).
-            // SystemDefault (0, .NET 4.7+) lets Windows choose (TLS 1.2, and 1.3 where Windows has it).
+            // An exe without a target-framework attribute (build.ps1's csc) runs .NET in its old mode:
+            // SSL 3 / TLS 1.0 by default, and SystemDefault (0) is NOT valid there - every https
+            // request then fails before the handshake ("not valid in the 'SslProtocolType'
+            // enumeration"), so every check looked offline (found by the owner's first real check).
+            // So: TLS 1.2 and 1.3 by name (Windows uses 1.3 where it has it), else TLS 1.2.
             try
             {
-                ServicePointManager.SecurityProtocol = (SecurityProtocolType)0;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // Tls13
             }
             catch (NotSupportedException)
             {
@@ -178,6 +181,13 @@ namespace PlugPass
             if (!string.IsNullOrEmpty(local) && host == "127.0.0.1:" + local)
             {
                 return Head("http://" + host + "/");
+            }
+            // PLUGPASS_PROBE_LOCAL_TLS=<port>: the same over https (a test listener with a throwaway
+            // self-signed certificate), so the tests see that the TLS handshake really runs.
+            string localTls = Environment.GetEnvironmentVariable("PLUGPASS_PROBE_LOCAL_TLS");
+            if (!string.IsNullOrEmpty(localTls) && host == "127.0.0.1:" + localTls)
+            {
+                return Head("https://" + host + "/");
             }
 #endif
             if (!SiteHosts.IsPublicName(name))

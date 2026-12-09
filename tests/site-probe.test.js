@@ -6,8 +6,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
+import { createServer as createTlsServer } from "node:https";
 import { createServer as createTcpServer } from "node:net";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const exe = fileURLToPath(new URL("../bin/test/PlugPass.exe", import.meta.url));
@@ -25,12 +28,16 @@ function lines(args, input, program = exe) {
   };
 }
 
-// Async, so the listener in this process can answer while the helper waits.
-function probe(port) {
+// Async, so the listener in this process can answer while the helper waits. tls: the request is
+// https (PLUGPASS_PROBE_LOCAL_TLS) instead of plain http.
+function probe(port, tls = false) {
   return new Promise((resolve) => {
     const started = Date.now();
     const p = spawn(exe, ["site-probe", `127.0.0.1:${port}`], {
-      env: { ...process.env, PLUGPASS_PROBE_LOCAL: String(port) },
+      env: {
+        ...process.env,
+        [tls ? "PLUGPASS_PROBE_LOCAL_TLS" : "PLUGPASS_PROBE_LOCAL"]: String(port),
+      },
     });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
@@ -196,6 +203,62 @@ test("a server that never answers fails after the 10-second timeout", async () =
   } finally {
     sockets.forEach((s) => s.destroy());
     server.close();
+  }
+});
+
+// openssl from PATH or Git for Windows, to make a throwaway certificate (never committed).
+function openssl() {
+  for (const cmd of [
+    "openssl",
+    "C:/Program Files/Git/usr/bin/openssl.exe",
+    "C:/Program Files/Git/mingw64/bin/openssl.exe",
+  ]) {
+    if (spawnSync(cmd, ["version"]).status === 0) return cmd;
+  }
+  return null;
+}
+
+// The bug the owner's first real check found: the exe is built without a target-framework marker,
+// so .NET runs in its old mode where "SystemDefault" isn't a valid TLS setting and every https
+// request died before the handshake (unknown, so every check looked offline). With a working TLS
+// setup the handshake runs and Windows rejects the self-signed certificate: failed.
+test("the real request does a TLS handshake (a self-signed certificate is rejected, not 'unknown')", async (t) => {
+  const cmd = openssl();
+  if (!cmd) return t.skip("openssl not found (Git for Windows has one)");
+  const dir = mkdtempSync(join(tmpdir(), "plugpass-tls-"));
+  try {
+    const key = join(dir, "key.pem");
+    const cert = join(dir, "cert.pem");
+    const made = spawnSync(cmd, [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+    ]);
+    assert.equal(made.status, 0, made.stderr.toString());
+    let hello = null;
+    const server = createTlsServer(
+      { key: readFileSync(key), cert: readFileSync(cert) },
+      (req, res) => res.end(),
+    );
+    server.on("tlsClientError", (err) => (hello = hello || err.code || "error"));
+    server.on("secureConnection", () => (hello = hello || "connected"));
+    const port = await listen(server);
+    const r = await probe(port, true);
+    server.close();
+    assert.equal(r.result, "failed");
+    assert.ok(hello, "the helper reached the TLS handshake");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

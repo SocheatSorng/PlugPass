@@ -176,6 +176,16 @@ request (a race, and the request is a bare HEAD with nothing sent and nothing re
 fully would mean connecting to the checked address ourselves. A file edited on the drive can make site
 checks stop (a newer version byte), which is a nuisance, not a leak.
 
+## Task 6, first real check (2026-12-09): TLS bug found and fixed
+
+The owner's first real "Check now" said it couldn't reach the internet. Cause: `build.ps1`'s csc
+makes an exe without a target-framework attribute, so .NET runs in its old mode, where
+`SecurityProtocolType.SystemDefault` (set at checkpoint A) is not valid: every https request failed
+before the handshake, every site was unknown, and the run counted as offline. Fix: TLS 1.2 and 1.3 by
+name. Test: `site-probe.test.js` now does a real TLS handshake against a local listener with a
+throwaway self-signed certificate (made by openssl at test time, never committed): rejected = failed,
+where the bug gave unknown.
+
 ## Changelog entry for task 7 (release)
 
 Added at release, because `tests/release.test.js` needs the top heading to be the released version:
