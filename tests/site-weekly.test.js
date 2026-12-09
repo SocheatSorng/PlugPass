@@ -163,7 +163,9 @@ test("weekly on but only 6 days since the last check: no run", async () => {
 test("a lock during the run stops it and keeps nothing; fills answer while it runs", async () => {
   const d = drive();
   weekly(d, true);
-  const p = port(d, 0, { PLUGPASS_FAKE_PROBE_DELAY_MS: "2500" });
+  // Each fake probe takes 8 s, so a fill that waited for the check would take far longer than the
+  // 5 s allowed; the wide gap keeps this steady on a busy PC (2.5 s vs 2 s once failed in a full run).
+  const p = port(d, 0, { PLUGPASS_FAKE_PROBE_DELAY_MS: "8000" });
   const listed = await p.send({ type: "logins.list", origin: SITE, seq: 1 });
   assert.ok(await until(() => asked(d).length >= 1), "no weekly run");
   const started = Date.now();
@@ -174,9 +176,10 @@ test("a lock during the run stops it and keeps nothing; fills answer while it ru
     seq: 2,
   });
   assert.equal(filled.status, "ok");
-  assert.ok(Date.now() - started < 2000, "the fill waited for the site check");
+  assert.ok(Date.now() - started < 5000, "the fill waited for the site check");
   assert.equal((await p.send({ type: "logins.lock", seq: 3 })).status, "ok");
-  await sleep(4000);
+  // Longer than a probe: a run that ignored the lock would have finished and saved by now.
+  await sleep(10000);
   await p.close();
   assert.equal(
     existsSync(join(d.root, "PlugPass", "plugpass.ppsites")),

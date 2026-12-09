@@ -9,12 +9,12 @@ Turn a normal USB flash drive into a key for:
 
 Your normal passwords keep working, with or without the drive.
 
-> Status: 1.0.0. All three work and are tested on the owner's PC. See [CHANGELOG.md](CHANGELOG.md)
+> Status: 1.1.0. All three work and are tested on the owner's PC. See [CHANGELOG.md](CHANGELOG.md)
 > and the plan in [docs/spec.md](docs/spec.md).
 
 ## Install and use
 
-Download `PlugPass-1.0.0.zip` from the GitHub Releases page, unzip it, run `PlugPass.exe` and click
+Download `PlugPass-1.1.0.zip` from the GitHub Releases page, unzip it, run `PlugPass.exe` and click
 **Install**, then load the extension in your browser. Upgrading from 0.3.0: run the new `PlugPass.exe`,
 click **Update**, then reload the extension.
 

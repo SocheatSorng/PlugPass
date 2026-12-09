@@ -1,6 +1,7 @@
 # Spec delta: site checks for saved logins (phase 11)
 
-Status: approved 2026-12-09 (both open questions as recommended). Plan: [phase11-plan.md](phase11-plan.md).
+Status: approved 2026-12-09 (both open questions as recommended); implemented and released in
+1.1.0 (summary in [spec.md](spec.md) section 4). Plan: [phase11-plan.md](phase11-plan.md).
 
 Agreed intent: [intent/site-checks.md](intent/site-checks.md). Builds on [spec.md](spec.md) section 3,
 "Passwords for any website" (phases 6–10, released as 1.0.0). Everything not changed here is

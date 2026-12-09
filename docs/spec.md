@@ -1,8 +1,10 @@
 # PlugPass spec
 
-Status: draft, 2026-11-24; passwords section added 2026-11-28. Intent:
+Status: draft, 2026-11-24; passwords section added 2026-11-28; site checks (section 4) added
+2026-12-09, released in 1.1.0. Intent:
 [docs/intent/usb-security-key.md](intent/usb-security-key.md),
-[docs/intent/password-manager.md](intent/password-manager.md).
+[docs/intent/password-manager.md](intent/password-manager.md),
+[docs/intent/site-checks.md](intent/site-checks.md).
 
 ## Objective
 
@@ -146,6 +148,18 @@ you to delete the CSV afterwards; it never deletes files itself.
 - Restore onto a drive that's already set up merges the entries (newest wins per origin + username).
 - The backup holds only website logins; the Google key and Windows sign-in are set up again as today.
 
+### 4. Site checks for saved logins
+
+Full spec: [spec-site-checks.md](spec-site-checks.md). In short: PlugPass marks saved logins whose
+website looks gone, so the owner can tidy them up; it never deletes or changes a login and never
+blocks a fill. Off until the owner turns it on in Saved logins: **Check now**, or a weekly check that
+runs in the long-running helper only while the logins are unlocked. One DNS lookup and one HTTPS
+`HEAD` per public `https` site (no redirects, cookies, credentials or body); local, private and odd-port
+sites are never contacted. Gone = no answer on 3 days over at least 14 days, from runs that reached the
+internet; any answer clears it. The setting and history live per drive in `plugpass.ppsites` v1
+(AES-256-CBC + HMAC-SHA256 under keys derived from the vault key, bound to the vault ID); host names
+only, never usernames or passwords.
+
 **Risks to test first (phase 6):** filling real sites (JavaScript frameworks that ignore a plain
 `value` change; multi-step logins that ask for the username and password on separate pages), and a
 helper that stays alive and reliably notices unplug and lock.
@@ -184,6 +198,8 @@ Passwords for any website (section 3), riskiest first:
    drive, Chrome CSV import.
 10. **Release passwords:** `/security-review` (security-auditor agent), UI pass, README and user guide,
     extension and helper version bump, release zip.
+11. **Site checks** (section 4, [phase11-plan.md](phase11-plan.md)): probe and rules, encrypted check
+    file, weekly run in the helper, Saved logins window, owner's real check; released as 1.1.0.
 
 ## Success criteria
 

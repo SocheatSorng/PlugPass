@@ -1,7 +1,8 @@
 # Phase 11 plan: site checks for saved logins
 
-Status: tasks 1-3 done 2026-12-09 (the owner said to do all tasks at once; decision 1 not yet answered,
-so no real network request has been made). Next: checkpoint A.
+Status: tasks 1-6 and both checkpoints done 2026-12-09; the owner's real check passed ("Checked 96
+sites (1 not checked). None look gone.", vault unchanged) after the TLS fix below. Task 7: version
+1.1.0, changelog, spec folded into `spec.md` section 4. Merge and release tag wait for the owner.
 
 **As built, task 1:** the local test listener is plain http (`PLUGPASS_PROBE_LOCAL`), not a self-signed
 https one: a test certificate would mean a private key in the repo or the Windows certificate store.
@@ -188,14 +189,8 @@ where the bug gave unknown.
 
 ## Changelog entry for task 7 (release)
 
-Added at release, because `tests/release.test.js` needs the top heading to be the released version:
-
-- **Site checks:** Saved logins can mark the logins whose website seems to be gone (no answer on 3
-  days over at least 2 weeks), so you can tidy them up. Off until you turn it on: "Check now", or a
-  weekly check while your logins are unlocked. It sends one DNS lookup and one request per site, never
-  usernames or passwords, never contacts sites on your own network, and never deletes a login. The
-  setting and history are kept encrypted on the drive in `plugpass.ppsites`; the vault's format is
-  unchanged.
+In `CHANGELOG.md` under 1.1.0 (it waited for the release because `tests/release.test.js` needs
+the top heading to be the released version).
 
 ## Checkpoint A review (2026-12-09)
 

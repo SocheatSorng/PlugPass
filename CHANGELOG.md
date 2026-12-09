@@ -2,6 +2,15 @@
 
 All notable changes to PlugPass. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.1.0 - 2026-12-09
+
+- **Site checks:** Saved logins can mark the logins whose website seems to be gone (no answer on 3
+  days over at least 2 weeks), so you can tidy them up. Off until you turn it on: "Check now", or a
+  weekly check while your logins are unlocked. It sends one DNS lookup and one request per site, never
+  usernames or passwords, never contacts sites on your own network, and never deletes a login. The
+  setting and history are kept encrypted on the drive in `plugpass.ppsites`; the vault's format is
+  unchanged, and PlugPass 1.0.0 ignores the new file.
+
 ## 1.0.0 - 2026-11-29
 
 Saved logins for any website, on the same USB drive.
