@@ -168,6 +168,14 @@ Version bump (helper only; the extension doesn't change), release zip, fold the 
 | Sites behind a proxy can never be marked gone (except NXDOMAIN) | Low | Accepted: missed marks are better than false ones; the user guide says so |
 | Old PlugPass (1.0.0) on another PC | Low | It ignores the new file; the vault format is unchanged |
 
+## Checkpoint B review (2026-12-09)
+
+`/security-review` of the whole branch (tasks 1-5): no findings at the reporting bar. Noted, not fixed:
+a hostile domain could switch its DNS answer to a LAN address between the address check and the
+request (a race, and the request is a bare HEAD with nothing sent and nothing read back); closing it
+fully would mean connecting to the checked address ourselves. A file edited on the drive can make site
+checks stop (a newer version byte), which is a nuisance, not a leak.
+
 ## Changelog entry for task 7 (release)
 
 Added at release, because `tests/release.test.js` needs the top heading to be the released version:
