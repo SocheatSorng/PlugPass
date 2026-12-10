@@ -97,7 +97,8 @@ function Set-FakeSiteChecks($root, $vault, [string[]]$Gone = @(), [bool]$Weekly 
 
 function Pump { 1..20 | ForEach-Object { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } }
 
-function Shoot($form, $name, [scriptblock]$Prepare, [Drawing.Size]$Size) {
+# -Clip: keep only the part of the window inside that rectangle (what a small screen really shows).
+function Shoot($form, $name, [scriptblock]$Prepare, [Drawing.Size]$Size, [Drawing.Rectangle]$Clip) {
     if ($Scale -ne 1.0) {   # simulate a bigger display scale: grow every font and control
         # Read every font first, then set them: setting a parent's font first would grow the
         # children that inherit it twice.
@@ -124,6 +125,12 @@ function Shoot($form, $name, [scriptblock]$Prepare, [Drawing.Size]$Size) {
     $g = [Drawing.Graphics]::FromImage($bmp); $hdc = $g.GetHdc()
     [void][Win.Capture]::PrintWindow($form.Handle, $hdc, 2)   # PW_RENDERFULLCONTENT
     $g.ReleaseHdc($hdc)
+    if ($Clip -and -not $Clip.IsEmpty) {
+        $keep = [Drawing.Rectangle]::Intersect($b, $Clip)
+        $keep.Offset(-$b.X, -$b.Y)
+        $cut = $bmp.Clone($keep, $bmp.PixelFormat); $g.Dispose(); $bmp.Dispose()
+        $bmp = $cut; $g = [Drawing.Graphics]::FromImage($bmp)
+    }
     $path = Join-Path $OutDir "${Prefix}_$name.png"; $bmp.Save($path); $g.Dispose(); $bmp.Dispose()
     $form.Close(); $form.Dispose(); $path
 }
@@ -175,6 +182,12 @@ try {
     $v = New-FakeVault $false
     $small = New-Object Drawing.Size(1, 1)   # shrinks to MinimumSize
     Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'list_min' $null $small
+
+    # This screen's working area (e.g. 1366x728 at 150%): the window placed in its top-left corner
+    # and asked to fill it, then cut to the area, so anything off screen is missing from the picture.
+    $v = New-FakeVault $false
+    Set-FakeSiteChecks $v[0] $v[1] -Gone @('gitlab.com', 'mail.example.org')
+    Shoot ($listCtor.Invoke(@($v[0], $v[1]))) 'sites_gone_screen' { param($f) $f.Bounds = $area } ([Drawing.Size]::Empty) $area
 
     Shoot ($editCtor.Invoke(@($null))) 'edit_add'
 

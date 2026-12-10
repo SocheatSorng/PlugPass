@@ -54,6 +54,7 @@ namespace PlugPass
             ClientSize = new Size(720, 560);
             // Tall enough for the whole button column next to the list, with the "sites look gone"
             // warning and the site-check block shown; wide enough for "Looks gone since 28 Dec 2026".
+            // On a screen too small for it, FitToScreen lowers it and the button column scrolls.
             MinimumSize = new Size(640, 560);
 
             TableLayoutPanel layout = new TableLayoutPanel();
@@ -97,6 +98,7 @@ namespace PlugPass
             // edge, so the action reads as part of the message.
             _goneRow = new FlowLayoutPanel();
             _goneRow.AutoSize = true;
+            _goneRow.AutoSizeMode = AutoSizeMode.GrowAndShrink; // one line again when the window widens
             _goneRow.FlowDirection = FlowDirection.TopDown;
             _goneRow.WrapContents = false;
             _goneRow.Dock = DockStyle.Fill;
@@ -165,8 +167,9 @@ namespace PlugPass
             FlowLayoutPanel side = new FlowLayoutPanel();
             side.FlowDirection = FlowDirection.TopDown;
             side.AutoSize = true;
+            side.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             side.WrapContents = false;
-            side.Margin = new Padding(12, 0, 0, 0);
+            side.Margin = Padding.Empty;
             Button add = NewButton("Add...");
             add.Click += delegate { AddLogin(); };
             _edit = NewButton("Edit...");
@@ -188,7 +191,12 @@ namespace PlugPass
                 b.Anchor = AnchorStyles.Left | AnchorStyles.Right;
                 side.Controls.Add(b);
             }
-            layout.Controls.Add(side, 1, 2);
+            // In a scrolling holder, so on a short screen (150% on 768 pixels) the list row can be
+            // shorter than the button column: the column scrolls instead of losing Import... .
+            ScrollColumn sideHolder = new ScrollColumn(side);
+            sideHolder.Dock = DockStyle.Fill;
+            sideHolder.Margin = new Padding(12, 0, 0, 0);
+            layout.Controls.Add(sideHolder, 1, 2);
 
             // Site checks: the weekly box on the list's left edge, centred on the Check now button beside
             // it; the last check and the privacy note under the box, wrapping at the list's width.
@@ -201,12 +209,15 @@ namespace PlugPass
             layout.Controls.Add(_weekly, 0, 3);
             _checkNow = NewButton("Check now");
             _checkNow.Margin = new Padding(12, 12, 0, 0);
-            _checkNow.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            // Same width as the side buttons (SameWidth below), not stretched: when the side column
+            // scrolls, its scroll bar sits right of the buttons and Check now keeps their edges.
+            _checkNow.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             _checkNow.Click += delegate { CheckNow(); };
             layout.Controls.Add(_checkNow, 1, 3);
 
             FlowLayoutPanel siteBox = new FlowLayoutPanel();
             siteBox.AutoSize = true;
+            siteBox.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             siteBox.FlowDirection = FlowDirection.TopDown;
             siteBox.WrapContents = false;
             siteBox.Dock = DockStyle.Fill;
@@ -230,7 +241,7 @@ namespace PlugPass
             layout.Controls.Add(_status, 0, 5);
             Button close = NewButton("Close");
             close.Margin = new Padding(12, 16, 0, 0);
-            close.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right; // as wide as the side buttons
+            close.Anchor = AnchorStyles.Top | AnchorStyles.Left; // as wide as the side buttons (SameWidth)
             close.Click += delegate { Close(); };
             layout.Controls.Add(close, 1, 5);
             PinForm.SameWidth(add, _edit, _delete, backUp, restore, import, _checkNow, close);
@@ -274,6 +285,28 @@ namespace PlugPass
             LoadSites();
             Fill();
             Shown += delegate { _search.Focus(); };
+        }
+
+        // Never bigger than the screen's working area, once the window is scaled for the display: at
+        // 150% on a 1366x768 screen the minimum size above would be taller than the screen and push
+        // the bottom rows off it. Before the base call so centring on the owner uses the fitted size,
+        // and again after the Load handlers.
+        protected override void OnLoad(EventArgs e)
+        {
+            FitToScreen();
+            base.OnLoad(e);
+            FitToScreen();
+        }
+
+        private void FitToScreen()
+        {
+            Rectangle area = Screen.FromControl(Owner != null ? (Control)Owner : this).WorkingArea;
+            if (area.Width <= 0 || area.Height <= 0)
+            {
+                return;
+            }
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
         }
 
         // Forgets the vault key straight away and closes the window, also when an edit dialog (maybe
@@ -633,7 +666,22 @@ namespace PlugPass
             _list.Columns[3].Width = Math.Max(pad, width - rest - changed - 2);
             if (_goneLine != null && _siteLine != null) // null while the constructor is still building
             {
-                _goneLine.MaximumSize = new Size(Math.Max(1, _list.Width), 0);
+                Size wrap = new Size(Math.Max(1, _list.Width), 0);
+                if (wrap != _goneLine.MaximumSize && IsHandleCreated && _goneRow.Parent != null)
+                {
+                    // The table sized its rows for the old wrap width while laying out; once that is
+                    // over, again for the new one, so a wider window leaves no gaps above and below
+                    // the list.
+                    Control table = _goneRow.Parent;
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!table.IsDisposed)
+                        {
+                            table.PerformLayout();
+                        }
+                    });
+                }
+                _goneLine.MaximumSize = wrap;
                 _siteLine.MaximumSize = _goneLine.MaximumSize;
                 if (_siteNote != null)
                 {
@@ -1013,6 +1061,52 @@ namespace PlugPass
             b.MinimumSize = new Size(88, 28);
             b.Margin = new Padding(0, 0, 0, 8);
             return b;
+        }
+
+        // The button column's holder: as wide as the buttons (plus a scroll bar when one is needed)
+        // and as tall as its table cell, scrolling when the cell is shorter than the buttons.
+        private sealed class ScrollColumn : Panel
+        {
+            private readonly Control _inner;
+            private bool _scrolls;
+
+            internal ScrollColumn(Control inner)
+            {
+                _inner = inner;
+                AutoScroll = true;
+                AutoSize = true;
+                AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                inner.Location = Point.Empty;
+                Controls.Add(inner);
+            }
+
+            public override Size GetPreferredSize(Size proposedSize)
+            {
+                Size inner = _inner.PreferredSize;
+                return new Size(inner.Width + (_scrolls ? SystemInformation.VerticalScrollBarWidth : 0), inner.Height);
+            }
+
+            protected override void OnSizeChanged(EventArgs e)
+            {
+                base.OnSizeChanged(e);
+                bool scrolls = Height < _inner.PreferredSize.Height;
+                if (scrolls == _scrolls)
+                {
+                    return;
+                }
+                _scrolls = scrolls;
+                // The table asks for the new width once its own layout is over.
+                if (IsHandleCreated)
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!IsDisposed && Parent != null)
+                        {
+                            Parent.PerformLayout();
+                        }
+                    });
+                }
+            }
         }
     }
 
