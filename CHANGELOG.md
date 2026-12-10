@@ -2,6 +2,12 @@
 
 All notable changes to PlugPass. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.1.1 - 2026-12-10
+
+- **Saved logins on small screens:** at 150% display scale on a 1366x768 screen the window no longer
+  runs off the bottom of the screen; Close, Check now and every button stay reachable (the buttons
+  beside the list scroll when there isn't room for all of them).
+
 ## 1.1.0 - 2026-12-09
 
 - **Site checks:** Saved logins can mark the logins whose website seems to be gone (no answer on 3

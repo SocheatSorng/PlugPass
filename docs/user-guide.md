@@ -28,9 +28,9 @@ and of Windows are in *italics*.
 
 You need Windows 10 or 11 and Brave, Chrome or Edge.
 
-1. Download `PlugPass-1.1.0.zip` from the project's GitHub *Releases* page. Next to it is
-   `PlugPass-1.1.0.zip.sha256`: to check the download, open PowerShell in your Downloads folder and run
-   `Get-FileHash PlugPass-1.1.0.zip`; the hash must match the one in that file (and in the release
+1. Download `PlugPass-1.1.1.zip` from the project's GitHub *Releases* page. Next to it is
+   `PlugPass-1.1.1.zip.sha256`: to check the download, open PowerShell in your Downloads folder and run
+   `Get-FileHash PlugPass-1.1.1.zip`; the hash must match the one in that file (and in the release
    notes).
 2. Unzip it anywhere (right-click → *Extract All...*) and double-click `PlugPass.exe`.
    PlugPass isn't code-signed, so Windows may show *Windows protected your PC*: click *More info* →

@@ -19,7 +19,7 @@ namespace PlugPass
     // 8 locked (the drive says it already used up its tries; nothing is erased on its word).
     internal static class Program
     {
-        internal const string Version = "1.1.0";
+        internal const string Version = "1.1.1";
         internal const string ExtensionOrigin = "chrome-extension://amppkfbnjicgeeakigkmafdllhknaigl/";
 
         // Runs a key command while holding the key-file lock; a drive that can't be written is an error.
