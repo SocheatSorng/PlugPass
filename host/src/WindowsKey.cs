@@ -236,12 +236,28 @@ namespace PlugPass
                 store.SetValue(Program.Hex(enrolId), ProtectedData.Protect(blob, Entropy, DataProtectionScope.LocalMachine),
                     RegistryValueKind.Binary);
             }
-            // The new half is in the registry; the old one goes only once the drive has the new key, so a
-            // drive pulled out in between keeps its old, working key.
+            Vault.TestCut("windows-half-saved");
+            // The old key and its half go only once the drive has the new key: cut off anywhere in
+            // between, one matching pair is always left.
             list.Entries.Add(WindowsKeyEntry.Create(enrolId, k, PcName));
-            list.Save(root);
-            list.Clear();
-            RemoveOwnHalves(root, replaced);
+            bool saved = false;
+            try
+            {
+                list.Save(root);
+                saved = true;
+            }
+            finally
+            {
+                list.Clear();
+                if (!saved)
+                {
+                    DeleteEnrolment(Program.Hex(enrolId)); // its key never reached the drive
+                }
+            }
+            Vault.TestCut("windows-list-saved");
+            DeleteOldFile(root, replaced);
+            Vault.TestCut("windows-old-file-gone");
+            replaced.ForEach(DeleteEnrolment);
         }
 
         // Turns off this PC's Windows sign-in with this drive: the PC half first, then the key on the
@@ -252,7 +268,8 @@ namespace PlugPass
             {
                 List<string> own = OwnIds(root);
                 WindowsKeyList list = WindowsKeyList.Load(root);
-                RemoveOwnHalves(root, own);
+                own.ForEach(DeleteEnrolment);
+                DeleteOldFile(root, own);
                 if (list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return own.Contains(Program.Hex(e.Id)); }) == 0)
                 {
                     return;
@@ -269,14 +286,10 @@ namespace PlugPass
             });
         }
 
-        // Deletes these enrolments from this PC, and the old one-PC file when it held one of them.
-        private static void RemoveOwnHalves(string root, List<string> ids)
+        // Deletes the old one-PC file, but only when it holds one of these enrolments.
+        private static void DeleteOldFile(string root, List<string> ids)
         {
             byte[] old = ReadOldFile(root);
-            foreach (string id in ids)
-            {
-                DeleteEnrolment(id);
-            }
             if (old != null && ids.Contains(Program.Hex(Slice(old, 16, 16))))
             {
                 File.Delete(OldPath(root));

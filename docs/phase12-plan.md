@@ -1,6 +1,6 @@
 # Phase 12 plan: one drive, several PCs
 
-Status: approved 2026-12-25 (both decisions as recommended). Task 1 done 2026-12-25.
+Status: approved 2026-12-25 (both decisions as recommended). Tasks 1 and 2 done 2026-12-25.
 Spec: [spec-several-pcs.md](spec-several-pcs.md). Intent: [intent/several-pcs.md](intent/several-pcs.md).
 Builds on phase 4 (sign-in tile, `WindowsKey`). Tasks are tracked in PhaseBoard (PPASS).
 
@@ -19,8 +19,8 @@ in the harness before any window is built. Stop and report if it doesn't hold up
   missing, damaged, newer version, or a list of entries. It holds no registry code.
 - **`WindowsKey`** keeps the registry half and the password encryption, and works on this PC's entry: the
   one whose ID has a value in the sign-in key. A stale ID from another PC is never touched.
-- **Order when turning on:** new PC half in the registry → new list on the drive → old PC half deleted →
-  `windows.key` deleted if it was this PC's. A drive pulled at any step leaves the old or the new
+- **Order when turning on:** new PC half in the registry → new list on the drive → `windows.key` deleted if
+  it was this PC's → old PC half deleted. A drive pulled at any step leaves the old or the new
   sign-in working, or the password.
 - **Tile** (`credprov/src/winkey.cpp`): one 657-byte stack buffer, exact length check, loop over the
   entries, wipe. `ProbeDrive` returns a key only after it decrypts.
@@ -55,6 +55,9 @@ Reading `windows.key`, moving it on "Update", and leaving another PC's file alon
   - A drive pulled at each step of the move (cut-write hook) still signs in or falls back to the password.
 - Verify: `tests/windows-key.test.js`, `tests/credprov.test.js`.
 - Files: `host/src/WindowsKey.cs`, `credprov/src/winkey.cpp`, both tests. Size: M. Depends on: 1.
+
+**As built:** also cross-checked by hand with the real 1.1.1 test build: a PC on 1.1.1 and one on this
+version share a drive, both sign in, and 1.1.1 turning on again leaves the list alone.
 
 ### Task 3: turn off, remove, reject, full, damaged
 - Accept:

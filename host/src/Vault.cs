@@ -681,7 +681,7 @@ namespace PlugPass
         // Test build only: PLUGPASS_TEST_CUT_WRITE=<point> ends the process there, as if the drive were
         // pulled out; PLUGPASS_TEST_CORRUPT_TEMP=1 damages the temp file before it is read back.
         [Conditional("TESTHOOKS")]
-        private static void TestCut(string point)
+        internal static void TestCut(string point)
         {
 #if TESTHOOKS
             if (Environment.GetEnvironmentVariable("PLUGPASS_TEST_CUT_WRITE") == point)
