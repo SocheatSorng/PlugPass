@@ -124,8 +124,24 @@ namespace PlugPass
                 AcceptButton = null;
                 return;
             }
-            bool on = WindowsKey.IsEnrolled(_root) && TileInstaller.IsInstalled;
-            bool rejected = on && WindowsKey.IsRejected(_root);
+            bool on, rejected;
+            try
+            {
+                on = WindowsKey.IsEnrolled(_root) && TileInstaller.IsInstalled;
+                rejected = on && WindowsKey.IsRejected(_root);
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    throw;
+                }
+                // "Turn off for all drives" stays: it never needs the drive.
+                _status.ForeColor = Color.FromArgb(157, 93, 0);
+                _status.Text = "PlugPass can't read this drive. Close other programs that use it, or plug it in again.";
+                _turnOff.Visible = false;
+                return;
+            }
             // Rejected needs the user to act: a warning colour; plain text otherwise.
             _status.ForeColor = rejected ? Color.FromArgb(157, 93, 0) : SystemColors.ControlText;
             _status.Text = !on ? "Windows sign-in is off for this drive."

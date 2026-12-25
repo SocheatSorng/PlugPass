@@ -1,6 +1,6 @@
 # Phase 12 plan: one drive, several PCs
 
-Status: approved 2026-12-25 (both decisions as recommended). Tasks 1 and 2 done 2026-12-25.
+Status: approved 2026-12-25 (both decisions as recommended). Tasks 1 to 3 and checkpoint A done 2026-12-25.
 Spec: [spec-several-pcs.md](spec-several-pcs.md). Intent: [intent/several-pcs.md](intent/several-pcs.md).
 Builds on phase 4 (sign-in tile, `WindowsKey`). Tasks are tracked in PhaseBoard (PPASS).
 
@@ -75,11 +75,31 @@ version share a drive, both sign in, and 1.1.1 turning on again leaves the list 
 Lint, build, all tests. Security review (security-auditor agent) of the format, the tile's parser and
 the registry handling. Must-fix items fixed, with tests.
 
+**Review (2026-12-25, security-auditor agent, source only):** the tile's parser came out clean, and no way
+to sign in without a valid key was found. Fixed, with tests in `tests/windows-key-safety.test.js`:
+- **Must fix:** "Turn off for all drives" read the drive and took the lock first, so either could block
+  shutting out a lost drive. This PC's halves now go first.
+- **Must fix:** deletes on the drive didn't check for links. They are now refused on a drive that can hold
+  links, or through a linked `PlugPass` folder.
+- **Should fix:** an update that was cut off could leave an old half, so an old copy of the drive still
+  signed in after "Turn off" (a `<old id>.replaced` registry value now links the two); an unexpected
+  exception from the lock; keys left in temporary files.
+- **Nits fixed:** "can't read" never counts as "no list"; keys wiped from memory in more places; the window
+  opens when the drive can't be read.
+- **Left as is:** a drive carrying a copied enrolment ID with a wrong key counts as this PC's, so "Update"
+  or "Turn off" with it turns off the real drive. It needs someone who has read the real drive, and the
+  result is only the password.
+
 ### Task 4: the Windows sign-in window
 The PC list, "(this PC)", "Remove...", the new warning, and the damaged, newer and full messages.
-- Accept: the window calls the same code as the tests; names with control or text-direction characters
-  show safely; UI pass with the `winforms-ui-designer` agent on fake data (0, 1, 3 and 8 PCs, an old
-  drive, damaged; 100% and 150%).
+- Accept:
+  - The window calls the same code as the tests. Names with control or text-direction characters show
+    safely, and "(this PC)" is drawn apart from the name, which a drive could fake.
+  - Replacing a damaged list warns that an old copy of the drive may still sign in until "Turn off for all
+    drives". A turn-off that fails on the drive says that this PC is off. The window opens with an
+    unreadable drive.
+  - UI pass with the `winforms-ui-designer` agent on fake data (0, 1, 3 and 8 PCs, an old drive, damaged;
+    100% and 150%).
 - Files: `host/src/WindowsSignInForm.cs`, `host/src/Program.cs`, `tools/ui-harness/`,
   `tests/windows-signin-window.test.js`. Size: M. Depends on: 3.
 

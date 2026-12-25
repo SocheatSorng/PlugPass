@@ -14,7 +14,12 @@ struct DriveKey
     BYTE id[16] = {};
     BYTE k[32] = {};
 
-    void Clear() { SecureZeroMemory(this, sizeof(*this)); }
+    void Clear()
+    {
+        SecureZeroMemory(id, sizeof(id));
+        SecureZeroMemory(k, sizeof(k));
+    }
+    ~DriveKey() { Clear(); }
 };
 
 struct Enrolment

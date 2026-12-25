@@ -48,10 +48,62 @@ namespace PlugPass
             {
                 File.Delete(path);
             }
-            using (FileStream fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            bool created = false, written = false;
+            try
             {
-                fs.Write(all, 0, all.Length);
-                fs.Flush(true);
+                using (FileStream fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
+                    created = true;
+                    fs.Write(all, 0, all.Length);
+                    fs.Flush(true);
+                }
+                written = true;
+            }
+            finally
+            {
+                if (created && !written)
+                {
+                    DeleteQuietly(path); // e.g. the drive is full: leave no half-written keys behind
+                }
+            }
+        }
+
+        // The file's bytes, read up to one more than maxLength so that a longer file shows. Null when
+        // there is no such file, empty for a link. Any other problem throws: "can't read" must never
+        // look like "not there", or the caller would write over it.
+        internal static byte[] ReadSmall(string path, int maxLength)
+        {
+            byte[] d = new byte[maxLength + 1];
+            int length = 0;
+            try
+            {
+                if (IsLink(File.GetAttributes(path)))
+                {
+                    return new byte[0];
+                }
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    int n;
+                    while (length < d.Length && (n = fs.Read(d, length, d.Length - length)) > 0)
+                    {
+                        length += n;
+                    }
+                }
+                byte[] all = new byte[length];
+                Buffer.BlockCopy(d, 0, all, 0, length);
+                return all;
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return null;
+            }
+            finally
+            {
+                Array.Clear(d, 0, d.Length);
             }
         }
 

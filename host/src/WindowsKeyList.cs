@@ -79,35 +79,28 @@ namespace PlugPass
         internal static WindowsKeyList Load(string root)
         {
             WindowsKeyList list = new WindowsKeyList();
-            string path = PathOn(root);
-            if (!File.Exists(path))
+            byte[] d = DriveFile.ReadSmall(PathOn(root), MaxLength);
+            if (d != null)
             {
-                return list;
-            }
-            list.State = FileState.Damaged;
-            if (DriveFile.IsLink(File.GetAttributes(path)))
-            {
-                return list;
-            }
-            byte[] d = new byte[MaxLength + 1]; // one more than allowed, so a longer file shows
-            int length = 0;
-            try
-            {
-                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                {
-                    int n;
-                    while (length < d.Length && (n = fs.Read(d, length, d.Length - length)) > 0)
-                    {
-                        length += n;
-                    }
-                }
-                list.Parse(d, length);
-            }
-            finally
-            {
+                list.State = FileState.Damaged;
+                list.Parse(d, d.Length);
                 Array.Clear(d, 0, d.Length);
             }
             return list;
+        }
+
+        // Drops these PCs (enrolment IDs in hex) and wipes their keys. True if any was in the list.
+        internal bool Remove(List<string> ids)
+        {
+            return Entries.RemoveAll(delegate(WindowsKeyEntry e)
+            {
+                bool drop = ids.Contains(Program.Hex(e.Id));
+                if (drop)
+                {
+                    Array.Clear(e.K, 0, e.K.Length);
+                }
+                return drop;
+            }) > 0;
         }
 
         private void Parse(byte[] d, int length)

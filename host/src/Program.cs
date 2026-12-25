@@ -163,6 +163,10 @@ namespace PlugPass
                 {
                     return Fail(7, ex.Message);
                 }
+                catch (IOException ex)
+                {
+                    return Fail(6, ex.Message);
+                }
             }
             if (args.Length == 1 && args[0] == "tile-status")
             {

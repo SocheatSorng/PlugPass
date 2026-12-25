@@ -78,7 +78,7 @@ Each entry: enrolment ID (16), K (32), name length in UTF-16 units (2, little-en
 - **Remove...**, for another PC in the list, asks first: "This drive will no longer sign in to NAME. If
   someone may have a copy of this drive, also click "Turn off for all drives" on that PC."
 - **Turn off for all drives** works as today for this PC, and also removes this PC's entry from the
-  drive the window was opened for.
+  drive the window was opened for. It works even when that drive can't be read or changed.
 - With 8 PCs in the list, turning on another says to remove one first.
 - The warning becomes "Anyone who has this drive can sign in to every PC in this list."
 - A reinstalled PC shows its old name without "(this PC)". The owner removes that entry; PlugPass
@@ -91,6 +91,11 @@ Each entry: enrolment ID (16), K (32), name length in UTF-16 units (2, little-en
   also reach one of those PCs. Accepted in the intent: all the PCs are the owner's own.
 - The tile reads this file as SYSTEM on the sign-in screen, so the parser is the riskiest code here:
   fixed-size buffer, exact length check, no allocation sized from the file.
+
+- The window runs elevated, so it never deletes anything on a drive that can hold links (only FAT32 and
+  exFAT are accepted) or through a linked folder.
+- Replacing a key links the old and new halves in the registry until it is done, so an update that was
+  cut off can't leave an old copy of the drive working after "Turn off".
 
 ## Testing strategy
 

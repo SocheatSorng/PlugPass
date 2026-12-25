@@ -30,6 +30,8 @@ namespace PlugPass
     // Sign-in key: HKLM\SOFTWARE\PlugPass\SignIn (64-bit view), owner Administrators, access SYSTEM +
     // Administrators only. In the registry, not %ProgramData%: standard users can't create keys under
     // HKLM\SOFTWARE (so they can't plant or own it) and there are no junctions to follow.
+    // While an update replaces a key, "<old id>.replaced" (REG_SZ, the new ID) links the two halves, so
+    // the next change cleans up after an update that was cut off.
     // The C++ tile (credprov/) reads exactly this format: keep them in step.
     internal static class WindowsKey
     {
@@ -80,6 +82,40 @@ namespace PlugPass
                 }
             }
             return own;
+        }
+
+        // After an update that was cut off: deletes the half of the pair whose key isn't on this drive (so
+        // an old copy of the drive can't sign in with it), and the link. A link about another drive's keys
+        // stays until that drive is changed again.
+        private static void FinishInterrupted(List<string> own)
+        {
+            if (own.Count == 0)
+            {
+                return;
+            }
+            using (RegistryKey store = OpenStore(true))
+            {
+                foreach (string name in store.GetValueNames())
+                {
+                    if (!name.EndsWith(".replaced", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    string from = name.Substring(0, name.Length - ".replaced".Length);
+                    string to = store.GetValue(name) as string ?? "";
+                    if (own.Contains(from) || own.Contains(to))
+                    {
+                        foreach (string id in new string[] { from, to })
+                        {
+                            if (id.Length == 32 && !own.Contains(id))
+                            {
+                                DeleteEnrolment(id);
+                            }
+                        }
+                        store.DeleteValue(name, false);
+                    }
+                }
+            }
         }
 
         // The PCs this drive signs in to, this PC first.
@@ -174,7 +210,24 @@ namespace PlugPass
         // made by an elevated process could refuse the browser's PlugPass, which isn't elevated.
         private static void Locked(Action change)
         {
-            using (System.Threading.Mutex m = new System.Threading.Mutex(false, @"Local\PlugPass-windowskeys"))
+            string name = @"Local\PlugPass-windowskeys";
+#if TESTHOOKS
+            string home = Environment.GetEnvironmentVariable("PLUGPASS_HOME");
+            if (!string.IsNullOrEmpty(home))
+            {
+                name += "-" + Program.Hex(Bytes.Sha256(Bytes.Utf8(home))).Substring(0, 16); // tests run side by side
+            }
+#endif
+            System.Threading.Mutex mutex;
+            try
+            {
+                mutex = new System.Threading.Mutex(false, name);
+            }
+            catch (System.Threading.WaitHandleCannotBeOpenedException ex)
+            {
+                throw new IOException("Another program is in the way. Close other programs and try again.", ex);
+            }
+            using (System.Threading.Mutex m = mutex)
             {
                 bool owned;
                 try
@@ -201,35 +254,33 @@ namespace PlugPass
         }
 
         // Lost drive: deletes this PC's half of every enrolment, so no drive can sign in any more. With a
-        // drive in hand (root not null), this PC's key on it goes too.
+        // drive in hand (root not null), this PC's key on it goes too. The halves go first, before the
+        // drive is read or the lock is taken: neither may get in the way of shutting out a lost drive.
         internal static void RemoveAll(string root)
         {
-            Locked(delegate
-            {
-                List<string> own = root == null ? new List<string>() : OwnIds(root);
-                RemoveAllHalves();
-                try
-                {
-                    DeleteFromDrive(root, own);
-                }
-                catch (IOException)
-                {
-                    // Every half is gone, so nothing signs in; a key left on the drive opens nothing.
-                }
-                catch (UnauthorizedAccessException)
-                {
-                }
-            });
-        }
-
-        private static void RemoveAllHalves()
-        {
+            List<string> ids = new List<string>();
             using (RegistryKey k = OpenStore(true))
             {
                 foreach (string name in k.GetValueNames())
                 {
                     k.DeleteValue(name, false);
+                    ids.Add(name);
                 }
+            }
+            if (root == null)
+            {
+                return;
+            }
+            try
+            {
+                Locked(delegate { DeleteFromDrive(root, ids); });
+            }
+            catch (IOException)
+            {
+                // Every half is gone, so nothing signs in; a key left on the drive opens nothing.
+            }
+            catch (UnauthorizedAccessException)
+            {
             }
         }
 
@@ -271,6 +322,7 @@ namespace PlugPass
 
         private static void EnrolLocked(string root, string user, string password, bool replaceDamaged)
         {
+            FinishInterrupted(OwnIds(root));
             WindowsKeyList list = WindowsKeyList.Load(root);
             if (list.State == WindowsKeyList.FileState.Newer)
             {
@@ -281,9 +333,10 @@ namespace PlugPass
                 throw new IOException("this drive's list of PCs is damaged.");
             }
             List<string> replaced = OwnIds(root);
-            list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return replaced.Contains(Program.Hex(e.Id)); });
+            list.Remove(replaced);
             if (list.Entries.Count >= WindowsKeyList.MaxEntries)
             {
+                list.Clear();
                 throw new ArgumentException("This drive already signs in to " + WindowsKeyList.MaxEntries + " PCs. Remove one first.");
             }
             byte[] enrolId = KeyFile.Random(16);
@@ -318,6 +371,10 @@ namespace PlugPass
             {
                 store.SetValue(Program.Hex(enrolId), ProtectedData.Protect(blob, Entropy, DataProtectionScope.LocalMachine),
                     RegistryValueKind.Binary);
+                foreach (string id in replaced)
+                {
+                    store.SetValue(id + ".replaced", Program.Hex(enrolId), RegistryValueKind.String);
+                }
             }
             Vault.TestCut("windows-half-saved");
             // The old key and its half go only once the drive has the new key: cut off anywhere in
@@ -334,7 +391,8 @@ namespace PlugPass
                 list.Clear();
                 if (!saved)
                 {
-                    DeleteEnrolment(Program.Hex(enrolId)); // its key never reached the drive
+                    FinishInterrupted(replaced); // the new key never reached the drive: its half goes
+                    DeleteEnrolment(Program.Hex(enrolId));
                 }
             }
             Vault.TestCut("windows-list-saved");
@@ -350,31 +408,47 @@ namespace PlugPass
             Locked(delegate
             {
                 List<string> own = OwnIds(root);
+                FinishInterrupted(own);
                 own.ForEach(DeleteEnrolment);
                 DeleteFromDrive(root, own);
             });
         }
 
-        // Removes these enrolments' keys from the drive; any other PC's key stays.
+        // Removes these enrolments' keys from the drive; any other PC's key stays. This app is elevated,
+        // so nothing is deleted on a drive that can hold links, or through a linked folder.
         private static void DeleteFromDrive(string root, List<string> ids)
         {
-            if (ids.Count == 0)
+            string folder = Path.Combine(root, KeyFile.FolderName);
+            if (ids.Count == 0 || !Directory.Exists(folder))
             {
                 return;
             }
+            if (!IsLinkFreeFormat(root) || DriveFile.IsLink(File.GetAttributes(folder)))
+            {
+                throw new IOException("this drive can hold links, so PlugPass won't delete anything on it.");
+            }
+            // A drive pulled out mid-write can leave a temporary file, with keys in it.
+            DriveFile.DeleteQuietly(WindowsKeyList.PathOn(root) + ".tmp");
+            DriveFile.DeleteQuietly(OldPath(root) + ".tmp");
             DeleteOldFile(root, ids);
             WindowsKeyList list = WindowsKeyList.Load(root);
-            if (list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return ids.Contains(Program.Hex(e.Id)); }) == 0)
+            try
             {
-                return;
+                if (!list.Remove(ids))
+                {
+                    return;
+                }
+                if (list.Entries.Count == 0)
+                {
+                    File.Delete(WindowsKeyList.PathOn(root));
+                }
+                else
+                {
+                    list.Save(root);
+                }
             }
-            if (list.Entries.Count == 0)
+            finally
             {
-                File.Delete(WindowsKeyList.PathOn(root));
-            }
-            else
-            {
-                list.Save(root);
                 list.Clear();
             }
         }
@@ -485,6 +559,7 @@ namespace PlugPass
             {
                 store.DeleteValue(id, false);
                 store.DeleteValue(id + ".rejected", false);
+                store.DeleteValue(id + ".replaced", false);
             }
         }
 
@@ -492,29 +567,30 @@ namespace PlugPass
         // can redirect reads (by the SYSTEM-run tile) or writes (by this elevated app) elsewhere.
         private static void RequireLinkFreeDrive(string root)
         {
+            if (!IsLinkFreeFormat(root))
+            {
+                throw new ArgumentException("Windows sign-in needs a drive formatted as FAT32 or exFAT (this one is "
+                    + new DriveInfo(root).DriveFormat + ").");
+            }
+        }
+
+        private static bool IsLinkFreeFormat(string root)
+        {
 #if TESTHOOKS
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PLUGPASS_HOME")))
             {
-                return; // tests use a folder on NTFS as the drive
+                return true; // tests use a folder on NTFS as the drive
             }
 #endif
             string format = new DriveInfo(root).DriveFormat;
-            if (!format.StartsWith("FAT", StringComparison.OrdinalIgnoreCase) && !format.Equals("exFAT", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException("Windows sign-in needs a drive formatted as FAT32 or exFAT (this one is " + format + ").");
-            }
+            return format.StartsWith("FAT", StringComparison.OrdinalIgnoreCase) || format.Equals("exFAT", StringComparison.OrdinalIgnoreCase);
         }
 
         // The one-PC file of PlugPass 1.1.1 and older. Null when the drive has none, or not a valid one.
         private static byte[] ReadOldFile(string root)
         {
-            string path = OldPath(root);
-            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            {
-                return null;
-            }
-            byte[] d = File.ReadAllBytes(path);
-            if (d.Length != DriveFileLength || d[8] != FormatVersion)
+            byte[] d = DriveFile.ReadSmall(OldPath(root), DriveFileLength);
+            if (d == null || d.Length != DriveFileLength || d[8] != FormatVersion)
             {
                 return null;
             }
