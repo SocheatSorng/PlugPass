@@ -128,6 +128,10 @@ Restore point and the recovery page ready on each PC first; you install the tile
 
 I check read-only on this PC. Needs your second PC, with a local Windows account.
 
+**Result (2026-12-25):** the owner reports that every step works on both PCs. Checked read-only on this PC: the
+installed app, the admin copy and the tile are the 1.2.0 build, the tile is registered, and the saved sign-in
+can't be read without administrator rights. The drive wasn't plugged in, so its new file wasn't looked at.
+
 ### Task 6: release 1.2.0
 Version, changelog, release zip, spec delta folded into `spec.md` section 2. Merge, push and tag only
 when you say so.
