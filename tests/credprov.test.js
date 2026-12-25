@@ -107,9 +107,9 @@ test("no drive, another PC, or a wrong key: no tile at all", () => {
   assert.equal(tile("logon", { reg: testRegKey() }).count, "0 auto 0", "another PC");
   const tampered = join(out, "tampered");
   mkdirSync(join(tampered, "PlugPass"), { recursive: true });
-  const key = readFileSync(join(drive, "PlugPass", "windows.key"));
-  key[40] ^= 1; // flip a bit of K
-  writeFileSync(join(tampered, "PlugPass", "windows.key"), key);
+  const key = readFileSync(join(drive, "PlugPass", "windows.keys"));
+  key[16 + 16 + 8] ^= 1; // flip a bit of K (header, enrolment ID, then K)
+  writeFileSync(join(tampered, "PlugPass", "windows.keys"), key);
   assert.equal(tile("logon", { keyDir: tampered }).count, "0 auto 0");
 });
 

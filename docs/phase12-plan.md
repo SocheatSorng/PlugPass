@@ -1,6 +1,6 @@
 # Phase 12 plan: one drive, several PCs
 
-Status: approved 2026-12-25 (both decisions as recommended). Task 1 in progress.
+Status: approved 2026-12-25 (both decisions as recommended). Task 1 done 2026-12-25.
 Spec: [spec-several-pcs.md](spec-several-pcs.md). Intent: [intent/several-pcs.md](intent/several-pcs.md).
 Builds on phase 4 (sign-in tile, `WindowsKey`). Tasks are tracked in PhaseBoard (PPASS).
 
@@ -42,6 +42,10 @@ Each task: tests first, then code; lint, build and tests after each; one commit 
 - Verify: `tests/windows-key-list.test.js`, `tests/credprov.test.js`.
 - Files: `host/src/WindowsKeyList.cs`, `host/src/WindowsKey.cs`, `credprov/src/winkey.cpp`,
   `tests/windows-key-list.test.js`, `tests/credprov.test.js`. Size: M. Depends on: none.
+
+**As built:** the hostile files go through a new `credprov-harness.exe probe <folder>` mode (the tile's own
+reader, hundreds of folders in one process), because the full sign-in conversation waits 5 seconds each
+time it finds nothing. The refusals for a 9th PC and for a damaged or newer list came with this task.
 
 ### Task 2: drives from 1.1.1
 Reading `windows.key`, moving it on "Update", and leaving another PC's file alone.

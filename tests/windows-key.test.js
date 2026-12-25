@@ -3,10 +3,11 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { testRegKey, signInValues, deleteRegKey } from "./winlib.js";
+import { buildList, listPath, readList, writeList } from "./winkeys.js";
 
 const exe = fileURLToPath(new URL("../bin/test/PlugPass.exe", import.meta.url));
 const realExe = fileURLToPath(new URL("../bin/PlugPass.exe", import.meta.url));
@@ -41,11 +42,9 @@ after(() => {
 test("enrol: the drive gets K, the registry gets the encrypted password; they decrypt together", () => {
   const r = run(["enrol-windows", drive], `${FAKE_PASSWORD}\r\n`);
   assert.equal(r.code, 0, r.err);
-  const driveFile = readFileSync(join(drive, "PlugPass", "windows.key"));
-  assert.equal(driveFile.length, 64);
-  assert.equal(driveFile.subarray(0, 8).toString("ascii"), "PPWINKEY");
-  assert.equal(driveFile[8], 1);
-  assert.deepEqual(enrolIds(), [driveFile.subarray(16, 32).toString("hex")]);
+  const [entry] = readList(drive);
+  assert.equal(entry.name, process.env.COMPUTERNAME);
+  assert.deepEqual(enrolIds(), [entry.id.toString("hex")]);
   const check = run(["windows-check", drive]);
   assert.equal(check.code, 0, check.err);
   assert.equal(check.out.trim(), `user ${user} password-length ${FAKE_PASSWORD.length}`);
@@ -65,22 +64,16 @@ test("a copied drive file without the PC half, or a tampered half, doesn't decry
   const drive2 = join(out, "drive2");
   mkdirSync(drive2, { recursive: true });
   assert.equal(run(["enrol-windows", drive2], `${FAKE_PASSWORD}\r\n`).code, 0);
-  const a = readFileSync(join(drive, "PlugPass", "windows.key"));
-  const b = readFileSync(join(drive2, "PlugPass", "windows.key"));
   const drive3 = join(out, "drive3");
-  mkdirSync(join(drive3, "PlugPass"), { recursive: true });
   // drive's enrolment ID with drive2's K
-  writeFileSync(
-    join(drive3, "PlugPass", "windows.key"),
-    Buffer.concat([a.subarray(0, 32), b.subarray(32)]),
-  );
+  writeList(drive3, buildList([{ ...readList(drive)[0], k: readList(drive2)[0].k }]));
   assert.equal(run(["windows-check", drive3]).code, 6);
 });
 
 test("remove: the PC half and the drive file are both deleted", () => {
   const r = run(["remove-windows", drive]);
   assert.equal(r.code, 0, r.err);
-  assert.equal(existsSync(join(drive, "PlugPass", "windows.key")), false);
+  assert.equal(existsSync(listPath(drive)), false);
   assert.equal(run(["windows-check", drive]).code, 6);
 });
 
@@ -107,5 +100,5 @@ test("the real build needs admin rights and checks the password with Windows", (
   // These tests run unelevated, so the real build refuses before reading any password.
   const r = run(["enrol-windows", drive], `${FAKE_PASSWORD}\r\n`, realExe);
   assert.ok(r.code === 7 || r.code === 9, `${r.code} ${r.err}`); // 7: not a removable drive
-  assert.equal(existsSync(join(drive, "PlugPass", "windows.key")), false);
+  assert.equal(existsSync(listPath(drive)), false);
 });

@@ -44,8 +44,9 @@ Each entry: enrolment ID (16), K (32), name length in UTF-16 units (2, little-en
 - The name is the Windows computer name (15 characters at most). It is only a label: nothing trusts it,
   and it is shown with control and text-direction characters removed.
 - No user name, password or SID is in the file.
-- Writes go to a temp file, are flushed, then renamed, under the existing cross-process lock, after
-  re-reading the file. A pulled drive leaves the old or the new file.
+- Writes go to a temp file, are flushed, then renamed, after re-reading the file under a lock of their
+  own (the key file's lock, held by an elevated window, could refuse the browser's PlugPass). A pulled
+  drive leaves the old or the new file.
 - **Wrong length, magic or count:** no entry is used, and Windows shows its normal sign-in. The window
   says the list is damaged and asks before starting a new one.
 - **Newer version:** never overwritten. The window says it was made by a newer PlugPass.

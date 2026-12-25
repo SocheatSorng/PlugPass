@@ -1,5 +1,5 @@
 using System;
-using System.ComponentModel;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -12,7 +12,9 @@ namespace PlugPass
 {
     // Windows sign-in with the drive (phase 4). Two halves, each useless alone:
     //
-    // On the drive, <drive>\PlugPass\windows.key (64 bytes, no PIN by design):
+    // On the drive (no PIN by design), an enrolment ID and a random key K for each PC, in
+    // <drive>\PlugPass\windows.keys (WindowsKeyList). PlugPass 1.1.1 and older kept a single PC's in
+    // <drive>\PlugPass\windows.key (64 bytes), which still works and moves to the list on "Update":
     //   "PPWINKEY" (8) | version = 1 (1) | reserved = 0 (7) | enrolment ID (16) | K (32)
     //
     // On the PC, registry value <enrolment ID hex> (REG_BINARY) in the sign-in key, holding
@@ -38,27 +40,102 @@ namespace PlugPass
         private static readonly byte[] BlobMagic = Encoding.ASCII.GetBytes("PPWINBLB");
         private static readonly byte[] Entropy = Encoding.ASCII.GetBytes("PlugPass windows v1");
 
-        internal static string DrivePath(string root)
+        private static string OldPath(string root)
         {
             return Path.Combine(Path.Combine(root, KeyFile.FolderName), DriveFileName);
         }
 
+        // Whether this drive signs in to THIS PC (it may hold other PCs' keys).
         internal static bool IsEnrolled(string root)
         {
-            return File.Exists(DrivePath(root));
+            return OwnIds(root).Count > 0;
         }
 
         // True when the sign-in tile recorded that Windows rejected this drive's stored password.
         internal static bool IsRejected(string root)
         {
-            byte[] d = ReadDriveFile(root);
-            if (d == null)
-            {
-                return false;
-            }
+            List<string> own = OwnIds(root);
             using (RegistryKey k = OpenStore(false))
             {
-                return k != null && k.GetValue(Program.Hex(Slice(d, 16, 16)) + ".rejected") != null;
+                return own.Count > 0 && own.TrueForAll(delegate(string id) { return k.GetValue(id + ".rejected") != null; });
+            }
+        }
+
+        // The enrolment IDs (hex) on this drive whose other half is on this PC: usually one or none.
+        // Any other ID belongs to another PC and is never changed here.
+        private static List<string> OwnIds(string root)
+        {
+            List<string> own = new List<string>();
+            using (RegistryKey store = OpenStore(false))
+            {
+                foreach (WindowsKeyEntry e in DriveKeys(root))
+                {
+                    string id = Program.Hex(e.Id);
+                    Array.Clear(e.K, 0, e.K.Length);
+                    if (store != null && store.GetValue(id) != null && !own.Contains(id))
+                    {
+                        own.Add(id);
+                    }
+                }
+            }
+            return own;
+        }
+
+        // Every key on the drive in the order the sign-in tile tries them: the list, then the old file.
+        private static List<WindowsKeyEntry> DriveKeys(string root)
+        {
+            List<WindowsKeyEntry> keys = new List<WindowsKeyEntry>(WindowsKeyList.Load(root).Entries);
+            byte[] old = ReadOldFile(root);
+            if (old != null)
+            {
+                keys.Add(WindowsKeyEntry.Create(Slice(old, 16, 16), Slice(old, 32, 32), ""));
+            }
+            return keys;
+        }
+
+        // This PC's name as shown in the list.
+        private static string PcName
+        {
+            get
+            {
+#if TESTHOOKS
+                string test = Environment.GetEnvironmentVariable("PLUGPASS_TEST_PCNAME");
+                if (!string.IsNullOrEmpty(test))
+                {
+                    return test;
+                }
+#endif
+                return Environment.MachineName;
+            }
+        }
+
+        // One elevated PlugPass at a time changes a drive's list. Its own name, not KeyLock's: a mutex
+        // made by an elevated process could refuse the browser's PlugPass, which isn't elevated.
+        private static void Locked(Action change)
+        {
+            using (System.Threading.Mutex m = new System.Threading.Mutex(false, @"Local\PlugPass-windowskeys"))
+            {
+                bool owned;
+                try
+                {
+                    owned = m.WaitOne(10000);
+                }
+                catch (System.Threading.AbandonedMutexException)
+                {
+                    owned = true; // the previous holder exited without releasing: we own it now
+                }
+                if (!owned)
+                {
+                    throw new IOException("Another PlugPass window is changing this drive. Try again.");
+                }
+                try
+                {
+                    change();
+                }
+                finally
+                {
+                    m.ReleaseMutex();
+                }
             }
         }
 
@@ -94,8 +171,9 @@ namespace PlugPass
             }
         }
 
-        // Stores the password for `user` so this drive can sign them in. Replaces this drive's earlier
-        // enrolment. Requires admin rights (writes HKLM), except in the test build.
+        // Stores the password for `user` so this drive can sign them in on this PC. Replaces this PC's
+        // earlier key on the drive and leaves other PCs' keys alone. Requires admin rights (writes HKLM),
+        // except in the test build.
         internal static void Enrol(string root, string user, string password)
         {
             if (string.IsNullOrEmpty(user) || user.Length > 256 || password == null || password.Length > 256)
@@ -105,7 +183,26 @@ namespace PlugPass
             RequireLinkFreeDrive(root);
             string folder = Path.Combine(root, KeyFile.FolderName);
             Directory.CreateDirectory(folder);
-            byte[] old = ReadDriveFile(root);
+            Locked(delegate { EnrolLocked(root, user, password); });
+        }
+
+        private static void EnrolLocked(string root, string user, string password)
+        {
+            WindowsKeyList list = WindowsKeyList.Load(root);
+            if (list.State == WindowsKeyList.FileState.Newer)
+            {
+                throw new IOException("this drive's list of PCs was made by a newer PlugPass. Update PlugPass on this PC.");
+            }
+            if (list.State == WindowsKeyList.FileState.Damaged)
+            {
+                throw new IOException("this drive's list of PCs is damaged.");
+            }
+            List<string> replaced = OwnIds(root);
+            list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return replaced.Contains(Program.Hex(e.Id)); });
+            if (list.Entries.Count >= WindowsKeyList.MaxEntries)
+            {
+                throw new ArgumentException("This drive already signs in to " + WindowsKeyList.MaxEntries + " PCs. Remove one first.");
+            }
             byte[] enrolId = KeyFile.Random(16);
             byte[] k = KeyFile.Random(32);
 
@@ -139,28 +236,50 @@ namespace PlugPass
                 store.SetValue(Program.Hex(enrolId), ProtectedData.Protect(blob, Entropy, DataProtectionScope.LocalMachine),
                     RegistryValueKind.Binary);
             }
-            byte[] driveFile = Bytes.Concat(DriveMagic, new byte[] { FormatVersion, 0, 0, 0, 0, 0, 0, 0 }, enrolId, k);
-            WriteAtomic(DrivePath(root), driveFile);
-            Array.Clear(driveFile, 0, driveFile.Length);
-            Array.Clear(k, 0, k.Length);
-            if (old != null)
-            {
-                DeleteEnrolment(Slice(old, 16, 16)); // the drive's previous enrolment is no longer usable
-            }
+            // The new half is in the registry; the old one goes only once the drive has the new key, so a
+            // drive pulled out in between keeps its old, working key.
+            list.Entries.Add(WindowsKeyEntry.Create(enrolId, k, PcName));
+            list.Save(root);
+            list.Clear();
+            RemoveOwnHalves(root, replaced);
         }
 
-        // Removes this drive's Windows sign-in: the PC half first, then the drive file.
+        // Turns off this PC's Windows sign-in with this drive: the PC half first, then the key on the
+        // drive. Other PCs' keys stay.
         internal static void Remove(string root)
         {
-            byte[] current = ReadDriveFile(root);
-            if (current != null)
+            Locked(delegate
             {
-                DeleteEnrolment(Slice(current, 16, 16));
+                List<string> own = OwnIds(root);
+                WindowsKeyList list = WindowsKeyList.Load(root);
+                RemoveOwnHalves(root, own);
+                if (list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return own.Contains(Program.Hex(e.Id)); }) == 0)
+                {
+                    return;
+                }
+                if (list.Entries.Count == 0)
+                {
+                    File.Delete(WindowsKeyList.PathOn(root));
+                }
+                else
+                {
+                    list.Save(root);
+                    list.Clear();
+                }
+            });
+        }
+
+        // Deletes these enrolments from this PC, and the old one-PC file when it held one of them.
+        private static void RemoveOwnHalves(string root, List<string> ids)
+        {
+            byte[] old = ReadOldFile(root);
+            foreach (string id in ids)
+            {
+                DeleteEnrolment(id);
             }
-            string path = DrivePath(root);
-            if (File.Exists(path))
+            if (old != null && ids.Contains(Program.Hex(Slice(old, 16, 16))))
             {
-                File.Delete(path);
+                File.Delete(OldPath(root));
             }
         }
 
@@ -170,22 +289,31 @@ namespace PlugPass
         internal static string CheckUser(string root, out string password)
         {
             password = null;
-            byte[] d = ReadDriveFile(root);
-            if (d == null)
+            foreach (WindowsKeyEntry e in DriveKeys(root))
             {
-                return null;
+                string user = Decrypt(e, out password);
+                if (user != null)
+                {
+                    return user;
+                }
             }
+            return null;
+        }
+
+        private static string Decrypt(WindowsKeyEntry e, out string password)
+        {
+            password = null;
             byte[] wrapped;
             using (RegistryKey store = OpenStore(false))
             {
-                wrapped = store == null ? null : store.GetValue(Program.Hex(Slice(d, 16, 16))) as byte[];
+                wrapped = store == null ? null : store.GetValue(Program.Hex(e.Id)) as byte[];
             }
             if (wrapped == null)
             {
                 return null;
             }
             byte[] blob = ProtectedData.Unprotect(wrapped, Entropy, DataProtectionScope.LocalMachine);
-            byte[] k = Slice(d, 32, 32);
+            byte[] k = e.K;
             int macAt = blob.Length - 32;
             using (HMACSHA256 h = new HMACSHA256(Derive(k, "PlugPass windows mac v1")))
             {
@@ -245,12 +373,12 @@ namespace PlugPass
             return key;
         }
 
-        private static void DeleteEnrolment(byte[] enrolId)
+        private static void DeleteEnrolment(string id)
         {
             using (RegistryKey store = OpenStore(true))
             {
-                store.DeleteValue(Program.Hex(enrolId), false);
-                store.DeleteValue(Program.Hex(enrolId) + ".rejected", false);
+                store.DeleteValue(id, false);
+                store.DeleteValue(id + ".rejected", false);
             }
         }
 
@@ -271,10 +399,10 @@ namespace PlugPass
             }
         }
 
-        // Null when the drive has no (valid) Windows sign-in file.
-        private static byte[] ReadDriveFile(string root)
+        // The one-PC file of PlugPass 1.1.1 and older. Null when the drive has none, or not a valid one.
+        private static byte[] ReadOldFile(string root)
         {
-            string path = DrivePath(root);
+            string path = OldPath(root);
             if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             {
                 return null;
@@ -292,26 +420,6 @@ namespace PlugPass
                 }
             }
             return d;
-        }
-
-        private static void WriteAtomic(string path, byte[] data)
-        {
-            string temp = path + ".tmp";
-            if (File.Exists(temp))
-            {
-                File.Delete(temp);
-            }
-            using (FileStream fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                fs.Write(data, 0, data.Length);
-                fs.Flush(true);
-            }
-            if (!MoveFileEx(temp, path, 0x1 | 0x8))
-            {
-                int err = Marshal.GetLastWin32Error();
-                File.Delete(temp);
-                throw new IOException("Couldn't save " + Path.GetFileName(path) + ".", new Win32Exception(err));
-            }
         }
 
         // Checks a Windows password for a local account (used before enrolling).
@@ -347,7 +455,7 @@ namespace PlugPass
             return new byte[] { (byte)n, (byte)(n >> 8) };
         }
 
-        private static byte[] Slice(byte[] a, int offset, int count)
+        internal static byte[] Slice(byte[] a, int offset, int count)
         {
             byte[] r = new byte[count];
             Buffer.BlockCopy(a, offset, r, 0, count);
@@ -359,8 +467,5 @@ namespace PlugPass
 
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool MoveFileEx(string existing, string replacement, int flags);
     }
 }

@@ -6,8 +6,13 @@
 //
 //   credprov-harness.exe test|real logon|unlock|credui [user1,user2,...]
 //   (with a user list: the tile is told those are the users Windows is asking about, as on unlock)
+//   credprov-harness.exe probe <folder>
+//   (every subfolder stands in for a drive: "<subfolder> ok" when the tile's reader finds a key for this
+//   PC on it, else "<subfolder> none". One process, so tests can feed it hundreds of damaged files.)
 //   Set PLUGPASS_HARNESS_REPORT=success to report a successful sign-in instead of a rejected one.
 // Output: one "key value" line per step.
+
+#include "../src/winkey.h"
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -156,11 +161,38 @@ static std::wstring FromOffset(const BYTE* base, ULONG size, const UNICODE_STRIN
     return std::wstring(reinterpret_cast<const wchar_t*>(base + offset), us.Length / sizeof(wchar_t));
 }
 
+static int Probe(const std::wstring& folder)
+{
+    WIN32_FIND_DATAW found;
+    HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        return 1;
+    }
+    do
+    {
+        std::wstring name = found.cFileName;
+        if (name != L"." && name != L"..")
+        {
+            SetEnvironmentVariableW(L"PLUGPASS_KEY_DIR", (folder + L"\\" + name).c_str());
+            DriveKey key;
+            wprintf(L"%ls %ls\n", name.c_str(), ProbeDrive(key) ? L"ok" : L"none");
+            key.Clear();
+        }
+    } while (FindNextFileW(h, &found));
+    FindClose(h);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv)
 {
+    if (argc == 3 && wcscmp(argv[1], L"probe") == 0)
+    {
+        return Probe(argv[2]);
+    }
     if (argc < 3 || argc > 4 || (wcscmp(argv[1], L"test") != 0 && wcscmp(argv[1], L"real") != 0))
     {
-        fwprintf(stderr, L"usage: credprov-harness test|real logon|unlock|credui [user1,user2]\n");
+        fwprintf(stderr, L"usage: credprov-harness test|real logon|unlock|credui [user1,user2] | probe <folder>\n");
         return 2;
     }
     // The tile DLL from this build only: next to the harness (test variant) or one folder up (real).

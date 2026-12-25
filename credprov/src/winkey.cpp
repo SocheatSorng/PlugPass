@@ -13,10 +13,16 @@ namespace
 {
 const BYTE kDriveMagic[8] = {'P', 'P', 'W', 'I', 'N', 'K', 'E', 'Y'};
 const BYTE kBlobMagic[8] = {'P', 'P', 'W', 'I', 'N', 'B', 'L', 'B'};
+const BYTE kListMagic[8] = {'P', 'P', 'W', 'I', 'N', 'K', 'Y', 'S'};
 const BYTE kVersion = 1;
 const char kEntropy[] = "PlugPass windows v1";
 const size_t kDriveFileLength = 64;
 const DWORD kMaxBlob = 64 * 1024;
+// PlugPass\windows.keys: header, then one entry per PC (ID 16, K 32, name 32).
+const DWORD kListHeader = 16;
+const DWORD kListEntry = 80;
+const DWORD kListMaxEntries = 8;
+const DWORD kListMaxLength = kListHeader + kListEntry * kListMaxEntries;
 
 struct Wiper
 {
@@ -28,6 +34,15 @@ struct Wiper
             SecureZeroMemory(v.data(), v.size());
         }
     }
+};
+
+// A fixed buffer for a file from the drive, wiped when it goes out of scope.
+template <size_t N>
+struct FileBuffer
+{
+    BYTE data[N] = {};
+    DWORD length = 0;
+    ~FileBuffer() { SecureZeroMemory(data, sizeof(data)); }
 };
 
 #ifdef PLUGPASS_TESTHOOKS
@@ -125,27 +140,67 @@ bool UsableDrive(const std::wstring& root)
     return (flags & FILE_SUPPORTS_REPARSE_POINTS) == 0;
 }
 
-bool ReadDriveKey(const std::wstring& root, DriveKey& key)
+// Reads at most N bytes. Callers check the exact length, with N larger than any valid file.
+template <size_t N>
+bool ReadDriveFile(const std::wstring& path, FileBuffer<N>& buf)
 {
-    std::wstring path = root + L"PlugPass\\windows.key";
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (h == INVALID_HANDLE_VALUE)
     {
         return false;
     }
-    BYTE buf[kDriveFileLength + 1];
-    DWORD read = 0;
-    BOOL ok = ReadFile(h, buf, sizeof(buf), &read, nullptr);
+    BOOL ok = ReadFile(h, buf.data, static_cast<DWORD>(N), &buf.length, nullptr);
     CloseHandle(h);
-    bool valid = ok && read == kDriveFileLength && memcmp(buf, kDriveMagic, 8) == 0 && buf[8] == kVersion;
-    if (valid)
+    return ok != FALSE;
+}
+
+// True (and key set) when this ID and K open an enrolment on this PC that isn't marked rejected.
+bool TryKey(const BYTE* id, const BYTE* k, DriveKey& key)
+{
+    memcpy(key.id, id, sizeof(key.id));
+    memcpy(key.k, k, sizeof(key.k));
+    Enrolment e;
+    if (Decrypt(key, e))
     {
-        memcpy(key.id, buf + 16, 16);
-        memcpy(key.k, buf + 32, 32);
+        return true;
     }
-    SecureZeroMemory(buf, sizeof(buf));
-    return valid;
+    key.Clear();
+    return false;
+}
+
+// The list of PCs (PlugPass 1.2.0 and later). An entry that doesn't open this PC's half is skipped.
+bool FindInList(const std::wstring& root, DriveKey& key)
+{
+    FileBuffer<kListMaxLength + 1> buf;
+    if (!ReadDriveFile(root + L"PlugPass\\windows.keys", buf) || buf.length < kListHeader ||
+        memcmp(buf.data, kListMagic, 8) != 0 || buf.data[8] != kVersion)
+    {
+        return false;
+    }
+    DWORD count = buf.data[9];
+    if (count > kListMaxEntries || buf.length != kListHeader + kListEntry * count)
+    {
+        return false;
+    }
+    for (DWORD i = 0; i < count; i++)
+    {
+        const BYTE* entry = buf.data + kListHeader + kListEntry * i;
+        if (TryKey(entry, entry + 16, key))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The one-PC file of PlugPass 1.1.1 and older.
+bool FindInOldFile(const std::wstring& root, DriveKey& key)
+{
+    FileBuffer<kDriveFileLength + 1> buf;
+    return ReadDriveFile(root + L"PlugPass\\windows.key", buf) && buf.length == kDriveFileLength &&
+           memcmp(buf.data, kDriveMagic, 8) == 0 && buf.data[8] == kVersion &&
+           TryKey(buf.data + 16, buf.data + 32, key);
 }
 
 bool HmacSha256(const BYTE* key, ULONG keyLen, const BYTE* data, ULONG dataLen, BYTE out[32])
@@ -235,19 +290,10 @@ bool ProbeDrive(DriveKey& key)
 {
     for (const std::wstring& root : CandidateRoots())
     {
-        DriveKey candidate;
-        if (UsableDrive(root) && ReadDriveKey(root, candidate))
+        if (UsableDrive(root) && (FindInList(root, key) || FindInOldFile(root, key)))
         {
-            std::vector<BYTE> blob = ReadBlob(candidate.id);
-            Wiper w{blob};
-            if (!blob.empty())
-            {
-                key = candidate;
-                candidate.Clear();
-                return true;
-            }
+            return true;
         }
-        candidate.Clear();
     }
     return false;
 }

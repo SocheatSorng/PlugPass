@@ -1,6 +1,7 @@
-// Reads a PlugPass Windows sign-in: the key K on a removable FAT32/exFAT drive (PlugPass\windows.key)
-// and the encrypted password in HKLM\SOFTWARE\PlugPass\SignIn (DPAPI local machine). The format is
-// defined in host/src/WindowsKey.cs; keep the two in step.
+// Reads a PlugPass Windows sign-in: this PC's key K on a removable FAT32/exFAT drive
+// (PlugPass\windows.keys, or windows.key from PlugPass 1.1.1 and older) and the encrypted password in
+// HKLM\SOFTWARE\PlugPass\SignIn (DPAPI local machine). The formats are defined in
+// host/src/WindowsKeyList.cs and WindowsKey.cs; keep them in step.
 #pragma once
 
 #include <windows.h>
@@ -26,7 +27,7 @@ struct Enrolment
 };
 
 // Background thread only (may block on a slow drive): the first ready removable FAT32/exFAT drive
-// with a well-formed windows.key whose enrolment exists on this PC and isn't marked rejected.
+// with a key that opens an enrolment on this PC that isn't marked rejected.
 bool ProbeDrive(DriveKey& key);
 
 // Decrypts this PC's half with a drive key. Reads only the registry, never the drive.

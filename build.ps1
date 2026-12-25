@@ -44,8 +44,8 @@ foreach ($v in @(@{ Out = 'bin'; Def = '' }, @{ Out = 'bin\test'; Def = '/DPLUGP
 $harnessObj = Join-Path $root 'obj\credprov\harness'
 New-Item -ItemType Directory -Force $harnessObj | Out-Null
 $harness = Join-Path $root 'bin\test\credprov-harness.exe'
-cmd /c "call `"$vcvars`" >nul 2>&1 && cl $cflags /Fo`"$harnessObj\\`" `"$cp\harness\harness.cpp`" /link /OUT:`"$harness`"" |
-    Where-Object { $_ -notmatch '^harness\.cpp$' }
+cmd /c "call `"$vcvars`" >nul 2>&1 && cl $cflags /DPLUGPASS_TESTHOOKS /Fo`"$harnessObj\\`" `"$cp\harness\harness.cpp`" `"$cp\src\winkey.cpp`" /link /OUT:`"$harness`"" |
+    Where-Object { $_ -notmatch '^(harness|winkey)\.cpp$|Generating Code' }
 if ($LASTEXITCODE -ne 0) { throw 'Harness build failed.' }
 Write-Host "Built $harness"
 
