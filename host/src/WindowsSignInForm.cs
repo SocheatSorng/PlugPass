@@ -148,7 +148,7 @@ namespace PlugPass
             try
             {
                 Cursor = Cursors.WaitCursor;
-                WindowsKey.RemoveAll();
+                WindowsKey.RemoveAll(_root);
                 TileInstaller.Uninstall();
             }
             catch (Exception ex)
@@ -180,7 +180,7 @@ namespace PlugPass
             {
                 Cursor = Cursors.WaitCursor;
                 TileInstaller.Install();
-                WindowsKey.Enrol(_root, _user, password);
+                WindowsKey.Enrol(_root, _user, password, false);
             }
             catch (Exception ex)
             {

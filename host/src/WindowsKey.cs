@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -81,6 +82,66 @@ namespace PlugPass
             return own;
         }
 
+        // The PCs this drive signs in to, this PC first.
+        internal static List<WindowsPc> ListPcs(string root)
+        {
+            List<string> own = OwnIds(root);
+            List<WindowsPc> pcs = new List<WindowsPc>();
+            WindowsKeyList list = WindowsKeyList.Load(root);
+            foreach (WindowsKeyEntry e in list.Entries)
+            {
+                pcs.Add(new WindowsPc { Id = Program.Hex(e.Id), Name = SafeName(e.Name) });
+            }
+            list.Clear();
+            byte[] old = ReadOldFile(root);
+            if (old != null)
+            {
+                pcs.Add(new WindowsPc { Id = Program.Hex(Slice(old, 16, 16)), Name = "A PC set up with PlugPass 1.1.1 or older" });
+            }
+            foreach (WindowsPc pc in pcs)
+            {
+                pc.ThisPc = own.Contains(pc.Id);
+                if (pc.ThisPc)
+                {
+                    pc.Name = PcName;
+                }
+            }
+            List<WindowsPc> sorted = pcs.FindAll(delegate(WindowsPc pc) { return pc.ThisPc; });
+            sorted.AddRange(pcs.FindAll(delegate(WindowsPc pc) { return !pc.ThisPc; }));
+            return sorted;
+        }
+
+        // A name read from the drive, without characters that could garble or fake what the window says.
+        private static string SafeName(string name)
+        {
+            StringBuilder safe = new StringBuilder();
+            foreach (char c in name)
+            {
+                UnicodeCategory kind = char.GetUnicodeCategory(c);
+                if (kind != UnicodeCategory.Control && kind != UnicodeCategory.Format && kind != UnicodeCategory.Surrogate
+                    && kind != UnicodeCategory.LineSeparator && kind != UnicodeCategory.ParagraphSeparator)
+                {
+                    safe.Append(c);
+                }
+            }
+            string s = safe.ToString().Trim();
+            return s.Length == 0 ? "Unnamed PC" : s;
+        }
+
+        // Takes another PC off this drive. That PC keeps its half, which is useless without the key.
+        internal static void RemoveOtherPc(string root, string id)
+        {
+            Locked(delegate
+            {
+                List<string> ids = new List<string> { id };
+                if (OwnIds(root).Contains(id) || !ListPcs(root).Exists(delegate(WindowsPc pc) { return pc.Id == id; }))
+                {
+                    throw new ArgumentException("That isn't another PC on this drive.");
+                }
+                DeleteFromDrive(root, ids);
+            });
+        }
+
         // Every key on the drive in the order the sign-in tile tries them: the list, then the old file.
         private static List<WindowsKeyEntry> DriveKeys(string root)
         {
@@ -139,8 +200,29 @@ namespace PlugPass
             }
         }
 
-        // Lost drive: deletes this PC's half of every enrolment, so no drive can sign in any more.
-        internal static void RemoveAll()
+        // Lost drive: deletes this PC's half of every enrolment, so no drive can sign in any more. With a
+        // drive in hand (root not null), this PC's key on it goes too.
+        internal static void RemoveAll(string root)
+        {
+            Locked(delegate
+            {
+                List<string> own = root == null ? new List<string>() : OwnIds(root);
+                RemoveAllHalves();
+                try
+                {
+                    DeleteFromDrive(root, own);
+                }
+                catch (IOException)
+                {
+                    // Every half is gone, so nothing signs in; a key left on the drive opens nothing.
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            });
+        }
+
+        private static void RemoveAllHalves()
         {
             using (RegistryKey k = OpenStore(true))
             {
@@ -174,7 +256,8 @@ namespace PlugPass
         // Stores the password for `user` so this drive can sign them in on this PC. Replaces this PC's
         // earlier key on the drive and leaves other PCs' keys alone. Requires admin rights (writes HKLM),
         // except in the test build.
-        internal static void Enrol(string root, string user, string password)
+        // A damaged list is replaced only with replaceDamaged: other PCs' keys in it are lost.
+        internal static void Enrol(string root, string user, string password, bool replaceDamaged)
         {
             if (string.IsNullOrEmpty(user) || user.Length > 256 || password == null || password.Length > 256)
             {
@@ -183,17 +266,17 @@ namespace PlugPass
             RequireLinkFreeDrive(root);
             string folder = Path.Combine(root, KeyFile.FolderName);
             Directory.CreateDirectory(folder);
-            Locked(delegate { EnrolLocked(root, user, password); });
+            Locked(delegate { EnrolLocked(root, user, password, replaceDamaged); });
         }
 
-        private static void EnrolLocked(string root, string user, string password)
+        private static void EnrolLocked(string root, string user, string password, bool replaceDamaged)
         {
             WindowsKeyList list = WindowsKeyList.Load(root);
             if (list.State == WindowsKeyList.FileState.Newer)
             {
                 throw new IOException("this drive's list of PCs was made by a newer PlugPass. Update PlugPass on this PC.");
             }
-            if (list.State == WindowsKeyList.FileState.Damaged)
+            if (list.State == WindowsKeyList.FileState.Damaged && !replaceDamaged)
             {
                 throw new IOException("this drive's list of PCs is damaged.");
             }
@@ -267,23 +350,33 @@ namespace PlugPass
             Locked(delegate
             {
                 List<string> own = OwnIds(root);
-                WindowsKeyList list = WindowsKeyList.Load(root);
                 own.ForEach(DeleteEnrolment);
-                DeleteOldFile(root, own);
-                if (list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return own.Contains(Program.Hex(e.Id)); }) == 0)
-                {
-                    return;
-                }
-                if (list.Entries.Count == 0)
-                {
-                    File.Delete(WindowsKeyList.PathOn(root));
-                }
-                else
-                {
-                    list.Save(root);
-                    list.Clear();
-                }
+                DeleteFromDrive(root, own);
             });
+        }
+
+        // Removes these enrolments' keys from the drive; any other PC's key stays.
+        private static void DeleteFromDrive(string root, List<string> ids)
+        {
+            if (ids.Count == 0)
+            {
+                return;
+            }
+            DeleteOldFile(root, ids);
+            WindowsKeyList list = WindowsKeyList.Load(root);
+            if (list.Entries.RemoveAll(delegate(WindowsKeyEntry e) { return ids.Contains(Program.Hex(e.Id)); }) == 0)
+            {
+                return;
+            }
+            if (list.Entries.Count == 0)
+            {
+                File.Delete(WindowsKeyList.PathOn(root));
+            }
+            else
+            {
+                list.Save(root);
+                list.Clear();
+            }
         }
 
         // Deletes the old one-PC file, but only when it holds one of these enrolments.

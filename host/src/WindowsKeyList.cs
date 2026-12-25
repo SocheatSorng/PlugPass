@@ -35,6 +35,14 @@ namespace PlugPass
         }
     }
 
+    // One line of the PC list in the Windows sign-in window.
+    internal sealed class WindowsPc
+    {
+        internal string Id; // enrolment ID (hex)
+        internal string Name; // safe to show
+        internal bool ThisPc;
+    }
+
     // <drive>\PlugPass\windows.keys: the Windows sign-in keys of every PC this drive signs in to
     // (docs/spec-several-pcs.md):
     //   "PPWINKYS" (8) | version = 1 (1) | number of entries, 0-8 (1) | reserved = 0 (6)

@@ -89,13 +89,15 @@ namespace PlugPass
             {
                 return KeyInfo(args[1]);
             }
-            if (args.Length == 2 && args[0] == "enrol-windows")
+            if (args[0] == "enrol-windows" && (args.Length == 2 || (args.Length == 3 && args[2] == "--replace-damaged")))
             {
-                return EnrolWindows(args[1]);
+                return EnrolWindows(args[1], args.Length == 3);
             }
-            if (args.Length == 2 && args[0] == "remove-windows")
+            if (args[0] == "remove-windows" && (args.Length == 2 || (args.Length == 3 && args[1] == "--all")))
             {
-                return RemoveWindows(args[1] == "--all" ? null : args[1]);
+                // remove-windows F:   |   remove-windows --all [F:]
+                bool all = args[1] == "--all";
+                return RemoveWindows(all && args.Length == 2 ? null : args[args.Length - 1], all);
             }
             if (args.Length == 1 && (args[0] == "install-tile" || args[0] == "uninstall-tile"))
             {
@@ -135,6 +137,32 @@ namespace PlugPass
                 }
                 Console.WriteLine("user " + user + " password-length " + password.Length);
                 return 0;
+            }
+            if (args.Length == 2 && args[0] == "windows-list")
+            {
+                // What the Windows sign-in window shows for this drive.
+                List<object> pcs = new List<object>();
+                foreach (WindowsPc pc in WindowsKey.ListPcs(args[1]))
+                {
+                    pcs.Add(new Dictionary<string, object> { { "id", pc.Id }, { "name", pc.Name }, { "thisPc", pc.ThisPc } });
+                }
+                byte[] json = Bytes.Utf8(Json.Write(new Dictionary<string, object> {
+                    { "state", WindowsKeyList.Load(args[1]).State.ToString().ToLowerInvariant() },
+                    { "on", WindowsKey.IsEnrolled(args[1]) }, { "rejected", WindowsKey.IsRejected(args[1]) }, { "pcs", pcs } }));
+                Console.OpenStandardOutput().Write(json, 0, json.Length); // UTF-8, whatever the console uses
+                return 0;
+            }
+            if (args.Length == 3 && args[0] == "remove-pc")
+            {
+                try
+                {
+                    WindowsKey.RemoveOtherPc(args[1], args[2]);
+                    return 0;
+                }
+                catch (ArgumentException ex)
+                {
+                    return Fail(7, ex.Message);
+                }
             }
             if (args.Length == 1 && args[0] == "tile-status")
             {
@@ -327,7 +355,7 @@ namespace PlugPass
 
         // Lets the drive sign the current Windows user in. stdin: the Windows password (checked with
         // Windows first). Needs admin rights: the PC half goes into a folder only SYSTEM/Admins can read.
-        private static int EnrolWindows(string root)
+        private static int EnrolWindows(string root, bool replaceDamaged)
         {
             if (!Drives.IsAllowedTarget(root))
             {
@@ -349,7 +377,7 @@ namespace PlugPass
             }
             try
             {
-                WindowsKey.Enrol(root, user, password);
+                WindowsKey.Enrol(root, user, password, replaceDamaged);
             }
             catch (IOException ex)
             {
@@ -375,7 +403,7 @@ namespace PlugPass
             return 0;
         }
 
-        private static int RemoveWindows(string root)
+        private static int RemoveWindows(string root, bool all)
         {
             bool testHome = false;
 #if TESTHOOKS
@@ -387,9 +415,9 @@ namespace PlugPass
             }
             try
             {
-                if (root == null)
+                if (all)
                 {
-                    WindowsKey.RemoveAll(); // lost drive: this PC's halves go, so no drive signs in
+                    WindowsKey.RemoveAll(root); // lost drive: this PC's halves go, so no drive signs in
                 }
                 else
                 {
@@ -412,7 +440,7 @@ namespace PlugPass
             {
                 return Fail(6, "Couldn't remove: " + ex.Message);
             }
-            Console.WriteLine(root == null ? "Windows sign-in removed for all drives." : "Windows sign-in removed from " + root + ".");
+            Console.WriteLine(all ? "Windows sign-in removed for all drives." : "Windows sign-in removed from " + root + ".");
             return 0;
         }
 
