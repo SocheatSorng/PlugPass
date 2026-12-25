@@ -35,17 +35,17 @@ foreach ($v in @(@{ Out = 'bin'; Def = '' }, @{ Out = 'bin\test'; Def = '/DPLUGP
     # The tile is built first, so its output folder may not exist yet (a fresh checkout, as on CI).
     New-Item -ItemType Directory -Force (Join-Path $root $v.Out) | Out-Null
     $dll = Join-Path $root "$($v.Out)\PlugPassCredProv.dll"
-    $cmd = "cl $cflags $($v.Def) /Fo`"$obj\\`" /LD `"$cp\src\provider.cpp`" `"$cp\src\winkey.cpp`" " +
+    $cmd = "cl $cflags $($v.Def) /Fo`"$obj\\`" /LD `"$cp\src\provider.cpp`" `"$cp\src\winkey.cpp`" `"$cp\src\sessions.cpp`" " +
            "/link /DLL /DEF:`"$cp\src\credprov.def`" /OUT:`"$dll`" /GUARD:CF /DYNAMICBASE /NXCOMPAT /IMPLIB:`"$obj\credprov.lib`""
-    cmd /c "call `"$vcvars`" >nul 2>&1 && $cmd" | Where-Object { $_ -notmatch '^(provider|winkey)\.cpp$|Creating library' }
+    cmd /c "call `"$vcvars`" >nul 2>&1 && $cmd" | Where-Object { $_ -notmatch '^(provider|winkey|sessions)\.cpp$|Creating library' }
     if ($LASTEXITCODE -ne 0) { throw "Sign-in tile build failed ($($v.Out))." }
     Write-Host "Built $dll"
 }
 $harnessObj = Join-Path $root 'obj\credprov\harness'
 New-Item -ItemType Directory -Force $harnessObj | Out-Null
 $harness = Join-Path $root 'bin\test\credprov-harness.exe'
-cmd /c "call `"$vcvars`" >nul 2>&1 && cl $cflags /DPLUGPASS_TESTHOOKS /Fo`"$harnessObj\\`" `"$cp\harness\harness.cpp`" `"$cp\src\winkey.cpp`" /link /OUT:`"$harness`"" |
-    Where-Object { $_ -notmatch '^(harness|winkey)\.cpp$|Generating Code' }
+cmd /c "call `"$vcvars`" >nul 2>&1 && cl $cflags /DPLUGPASS_TESTHOOKS /Fo`"$harnessObj\\`" `"$cp\harness\harness.cpp`" `"$cp\src\winkey.cpp`" `"$cp\src\sessions.cpp`" /link /OUT:`"$harness`"" |
+    Where-Object { $_ -notmatch '^(harness|winkey|sessions)\.cpp$|Generating Code' }
 if ($LASTEXITCODE -ne 0) { throw 'Harness build failed.' }
 Write-Host "Built $harness"
 

@@ -64,6 +64,10 @@ which phase 1 serves. Google sign-in with it: pending.
 - At the sign-in screen, the tile looks for a drive with a K that decrypts this PC's blob. If found, it
   signs in automatically (auto-logon credential). If not, it shows nothing, and the normal password
   tile works as always.
+- While the PC is in use over Remote Desktop the tile shows nothing, on the PC's own screen and in the
+  remote session (since 1.2.1): signing in at the PC's screen would take the session back and drop the
+  remote connection. After the connection ends, that sign-in screen offers no tile until the drive is
+  plugged in again; a new sign-in screen (e.g. after sleep) signs in as with any drive left in.
 - If the Windows password changes, sign-in with the stored one fails: the tile steps aside and the
   helper asks to re-enrol at the next sign-in.
 - One drive can do this on up to 8 PCs (since 1.2.0). `PlugPass\windows.keys` holds one entry per PC: its

@@ -9,9 +9,13 @@
 //   credprov-harness.exe probe <folder>
 //   (every subfolder stands in for a drive: "<subfolder> ok" when the tile's reader finds a key for this
 //   PC on it, else "<subfolder> none". One process, so tests can feed it hundreds of damaged files.)
+//   credprov-harness.exe sessions
+//   (what the tile's Remote Desktop check really says about this PC now: none, away, remote or unknown)
+//   Set PLUGPASS_HARNESS_WAIT=<ms> to let the tile's background check run on before asking for tiles.
 //   Set PLUGPASS_HARNESS_REPORT=success to report a successful sign-in instead of a rejected one.
 // Output: one "key value" line per step.
 
+#include "../src/sessions.h"
 #include "../src/winkey.h"
 
 #include <windows.h>
@@ -190,9 +194,15 @@ int wmain(int argc, wchar_t** argv)
     {
         return Probe(argv[2]);
     }
+    if (argc == 2 && wcscmp(argv[1], L"sessions") == 0)
+    {
+        const wchar_t* names[] = {L"none", L"away", L"remote", L"unknown"};
+        wprintf(L"sessions %ls\n", names[static_cast<int>(LookAtSessions())]);
+        return 0;
+    }
     if (argc < 3 || argc > 4 || (wcscmp(argv[1], L"test") != 0 && wcscmp(argv[1], L"real") != 0))
     {
-        fwprintf(stderr, L"usage: credprov-harness test|real logon|unlock|credui [user1,user2] | probe <folder>\n");
+        fwprintf(stderr, L"usage: credprov-harness test|real logon|unlock|credui [user1,user2] | probe <folder> | sessions\n");
         return 2;
     }
     // The tile DLL from this build only: next to the harness (test variant) or one folder up (real).
@@ -263,6 +273,11 @@ int wmain(int argc, wchar_t** argv)
     provider->Advise(&events, 42);
     DWORD changed = WaitForSingleObject(events.changed, 5000);
     wprintf(L"changed %d\n", changed == WAIT_OBJECT_0);
+    wchar_t waitMs[8] = {};
+    if (GetEnvironmentVariableW(L"PLUGPASS_HARNESS_WAIT", waitMs, 8) > 0)
+    {
+        Sleep(wcstoul(waitMs, nullptr, 10));
+    }
     DWORD fields = 0;
     provider->GetFieldDescriptorCount(&fields);
     wprintf(L"fields %lu\n", fields);
@@ -286,6 +301,7 @@ int wmain(int argc, wchar_t** argv)
         // "Negotiate" is usually authentication package 0, so print it rather than test for non-zero.
         wprintf(L"serialize 0x%08lx response %d package %lu clsid-ok %d\n", static_cast<unsigned long>(hr), resp,
                 cs.ulAuthenticationPackage, IsEqualCLSID(cs.clsidCredentialProvider, CLSID_PlugPassProvider));
+        wprintf(L"status %ls\n", status ? status : L"");
         CoTaskMemFree(status);
         if (resp == CPGSR_RETURN_CREDENTIAL_FINISHED && cs.rgbSerialization)
         {
@@ -316,6 +332,13 @@ int wmain(int argc, wchar_t** argv)
             CoTaskMemFree(text);
             provider->GetCredentialCount(&count, &def, &autoLogon);
             wprintf(L"after-report count %lu auto %d\n", count, autoLogon);
+        }
+        if (resp == CPGSR_NO_CREDENTIAL_FINISHED)
+        {
+            // Refused at the last moment: the background check must tell LogonUI to drop the tile.
+            DWORD again = WaitForSingleObject(events.changed, 4000);
+            provider->GetCredentialCount(&count, &def, &autoLogon);
+            wprintf(L"after-refusal changed %d count %lu\n", again == WAIT_OBJECT_0, count);
         }
         cred->Release();
     }

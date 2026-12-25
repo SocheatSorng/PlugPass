@@ -6,6 +6,11 @@
 // tile is used as always. Serves sign-in and unlock only (E_NOTIMPL for UAC, CredUI, password change).
 // Never filters other providers.
 //
+// No tile either while the PC is in use over Remote Desktop: connecting puts the PC's own screen back at
+// sign-in, and signing in there would take the session back and drop the remote connection. When the
+// connection ends that sign-in screen offers no tile until the drive is plugged in again. A new sign-in
+// screen (e.g. after sleep) starts fresh, as with any drive left in.
+//
 // All drive access happens on a background thread; LogonUI's calls only read the cached result, so a
 // slow or failing USB stick can't freeze the sign-in screen. When Windows rejects the stored password
 // (changed password, account locked...) the enrolment is marked rejected in the registry, so no sign-in
@@ -25,6 +30,7 @@
 #include <string>
 #include <vector>
 
+#include "sessions.h"
 #include "winkey.h"
 
 #pragma comment(lib, "shlwapi.lib")
@@ -55,6 +61,12 @@ const wchar_t kTitle[] = L"PlugPass USB key";
 const wchar_t kReady[] = L"Signing in with your PlugPass drive...";
 const wchar_t kFailed[] =
     L"PlugPass couldn't sign you in. Use your password. If you changed it, turn on Windows sign-in for the drive again in PlugPass.";
+const wchar_t kRemote[] = L"This PC is in use over Remote Desktop. To use it here, sign in with your password.";
+const wchar_t kNotNow[] = L"PlugPass can't sign you in right now. Use your password.";
+
+// Someone's session is on no screen: it may be a remote connection still being set up, so this many
+// looks (1.5 s apart) must pass without one before the tile is offered.
+const int kAwayLooks = 2;
 
 // Results that mean "this stored password will never work": stop using it everywhere.
 bool IsPasswordProblem(NTSTATUS st)
@@ -274,7 +286,8 @@ class Provider : public ICredentialProvider, public ICredentialProviderSetUserAr
 public:
     Provider()
         : refs_(1), cpus_(CPUS_INVALID), events_(nullptr), context_(0), thread_(nullptr), stop_(nullptr),
-          credential_(nullptr), haveUsers_(false), suppressed_(false)
+          credential_(nullptr), haveUsers_(false), suppressed_(false), held_(false), announced_(false),
+          awayLooks_(0)
     {
         g_dllRefs++;
         InitializeCriticalSection(&lock_);
@@ -450,7 +463,7 @@ public:
         *defaultIndex = CREDENTIAL_PROVIDER_NO_DEFAULT;
         *autoLogonWithDefault = FALSE;
         EnterCriticalSection(&lock_);
-        bool offer = state_.ready && !suppressed_ && UserWanted();
+        bool offer = Offerable() && UserWanted();
         LeaveCriticalSection(&lock_);
         if (offer)
         {
@@ -487,13 +500,31 @@ public:
     bool CurrentKey(DriveKey& key)
     {
         EnterCriticalSection(&lock_);
-        bool ok = state_.ready && !suppressed_ && UserWanted();
+        bool ok = Offerable() && UserWanted();
         if (ok)
         {
             key = state_.key;
         }
         LeaveCriticalSection(&lock_);
         return ok;
+    }
+
+    // Last check before the password is handed over: a remote connection may have arrived since the
+    // background thread looked. None = safe to sign in; Watch then tells LogonUI if the tile must go.
+    Sessions SessionsNow()
+    {
+        Sessions now = LookAtSessions();
+        EnterCriticalSection(&lock_);
+        if (now == Sessions::Away)
+        {
+            now = awayLooks_ < kAwayLooks ? Sessions::Unknown : Sessions::None;  // not waited for yet?
+        }
+        if (now != Sessions::None)
+        {
+            ApplySessions(now);
+        }
+        LeaveCriticalSection(&lock_);
+        return now;
     }
 
     // Windows rejected the password: never again for a password problem (persisted), and not again
@@ -506,6 +537,7 @@ public:
         }
         EnterCriticalSection(&lock_);
         suppressed_ = true;
+        announced_ = false;  // LogonUI already knows: asking it again could wipe the error message
         LeaveCriticalSection(&lock_);
     }
 
@@ -525,6 +557,34 @@ private:
         state_.key.Clear();
         DeleteCriticalSection(&lock_);
         g_dllRefs--;
+    }
+
+    // Caller holds lock_.
+    bool Offerable() const { return state_.ready && !suppressed_ && !held_; }
+
+    // Caller holds lock_. What the PC's sessions mean for a drive that is in.
+    void ApplySessions(Sessions now)
+    {
+        switch (now)
+        {
+            case Sessions::Remote:
+                suppressed_ = true;  // until the drive changes
+                break;
+            case Sessions::Away:
+                held_ = awayLooks_ < kAwayLooks;
+                if (held_)
+                {
+                    awayLooks_++;
+                }
+                break;
+            case Sessions::None:
+                held_ = false;
+                awayLooks_ = 0;
+                break;
+            default:
+                held_ = true;  // can't tell: no tile until a look succeeds
+                break;
+        }
     }
 
     // Caller holds lock_. Without a user list (older Windows) any enrolled user is fine.
@@ -624,7 +684,8 @@ private:
         FreeLibraryAndExitThread(module, 0);
     }
 
-    // Looks for the drive now and every 1.5 s; tells LogonUI to ask again when anything changed.
+    // Looks for the drive (and at the PC's sessions) now and every 1.5 s; tells LogonUI to ask again when
+    // anything changed.
     void Watch(HANDLE stop)
     {
         DWORD wait = 0;
@@ -647,6 +708,7 @@ private:
                 {
                     found.key.Clear();
                 }
+                Sessions sessions = found.ready ? LookAtSessions() : Sessions::None;
                 EnterCriticalSection(&lock_);
                 bool changed = found.ready != state_.ready ||
                                (found.ready && (memcmp(found.key.id, state_.key.id, 16) != 0 ||
@@ -656,7 +718,11 @@ private:
                     state_.key.Clear();
                     state_ = found;
                     suppressed_ = false;  // a different drive (or none): start fresh
+                    awayLooks_ = 0;
                 }
+                ApplySessions(sessions);
+                changed = changed || announced_ != Offerable();
+                announced_ = Offerable();
                 ICredentialProviderEvents* events = changed ? events_ : nullptr;
                 UINT_PTR context = context_;
                 if (events)
@@ -688,7 +754,10 @@ private:
     DriveState state_;
     std::vector<std::wstring> users_;
     bool haveUsers_;
-    bool suppressed_;
+    bool suppressed_;  // no tile until the drive changes: rejected, or Remote Desktop in use
+    bool held_;        // no tile until a later look at the sessions says it is safe
+    bool announced_;   // what LogonUI was last told: is there a tile?
+    int awayLooks_;
 };
 
 Credential::Credential(Provider* provider, CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus)
@@ -725,14 +794,16 @@ HRESULT Credential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPO
         // Decrypt from the cached drive key and the registry, so the password lives only for this call.
         DriveKey key;
         Enrolment e;
-        bool ok = provider_ && provider_->CurrentKey(key) && Decrypt(key, e);
+        Sessions sessions = provider_ ? provider_->SessionsNow() : Sessions::Unknown;
+        bool ok = sessions == Sessions::None && provider_ && provider_->CurrentKey(key) && Decrypt(key, e);
         memcpy(lastId_, key.id, 16);
         key.Clear();
         if (!ok)
         {
             if (statusText)
             {
-                DupString(kFailed, statusText);
+                DupString(sessions == Sessions::Remote ? kRemote : sessions == Sessions::Unknown ? kNotNow : kFailed,
+                          statusText);
             }
             if (statusIcon)
             {

@@ -32,7 +32,10 @@ function enrol(root) {
   assert.equal(r.status, 0, r.stderr.toString());
 }
 
-function tile(scenario, { keyDir = drive, reg = regKey, build = "test", users, report } = {}) {
+function tile(
+  scenario,
+  { keyDir = drive, reg = regKey, build = "test", users, report, sessions, wait } = {},
+) {
   const args = [build, scenario, ...(users ? [users.join(",")] : [])];
   const r = spawnSync(harness, args, {
     env: {
@@ -41,6 +44,8 @@ function tile(scenario, { keyDir = drive, reg = regKey, build = "test", users, r
       PLUGPASS_KEY_DIR: keyDir,
       PLUGPASS_HARNESS_EXPECT: FAKE_PASSWORD,
       PLUGPASS_TEST_REGKEY: reg,
+      ...(sessions ? { PLUGPASS_TEST_SESSIONS: sessions } : {}),
+      ...(wait ? { PLUGPASS_HARNESS_WAIT: String(wait) } : {}),
       ...(report ? { PLUGPASS_HARNESS_REPORT: report } : {}),
     },
     timeout: 30000,
@@ -129,4 +134,66 @@ test("a rejected password is never retried, by any later sign-in screen, until r
     false,
     "old rejection removed",
   );
+});
+
+// Remote Desktop: connecting puts the PC's own screen back at sign-in. If the drive signed in there, it
+// would take the session back and drop the remote connection ("Another user connected..."). Each letter
+// is one look at the PC's sessions (the last repeats): n nobody signed in, a someone's session is away
+// from the screen, r Remote Desktop in use, x can't tell.
+// A rejected sign-in would hide the tile in every later test, so these all report success.
+const remoteTile = (scenario, options) => tile(scenario, { report: "success", ...options });
+
+test("Remote Desktop in use: no tile, so the drive never takes the session back", () => {
+  assert.equal(remoteTile("logon", { sessions: "r" }).count, "0 auto 0");
+  assert.equal(remoteTile("unlock", { sessions: "r", users: [qualifiedMe] }).count, "0 auto 0");
+});
+
+test("a remote connection still being set up is waited for, not beaten to the session", () => {
+  assert.equal(
+    remoteTile("logon", { sessions: "ar" }).count,
+    "0 auto 0",
+    "no tile at the first look",
+  );
+  assert.equal(remoteTile("logon", { sessions: "ar", wait: 5000 }).count, "0 auto 0");
+});
+
+test("someone else signed in and away (switch user): the tile comes after a short wait", () => {
+  assert.equal(remoteTile("logon", { sessions: "a" }).count, "0 auto 0");
+  assert.equal(remoteTile("logon", { sessions: "a", wait: 5000 }).count, "1 auto 1");
+});
+
+test("a remote connection that ends doesn't unlock the PC's own screen", () => {
+  assert.equal(remoteTile("logon", { sessions: "rn", wait: 5000 }).count, "0 auto 0");
+  assert.equal(remoteTile("logon", { sessions: "ra", wait: 5000 }).count, "0 auto 0");
+});
+
+test("a remote connection arriving just before the tile signs in stops it", () => {
+  const t = remoteTile("logon", { sessions: "nr" });
+  assert.equal(t.count, "1 auto 1");
+  assert.match(t.serialize, /^0x00000000 response 1 /); // 1 = no credential, finished
+  assert.match(t.status, /in use over Remote Desktop/);
+  assert.equal(t.message, undefined, "no password handed over");
+  assert.equal(t["after-refusal"], "changed 1 count 0", "LogonUI is told to drop the tile");
+});
+
+test("a session that just left the screen at the last moment isn't signed in over either", () => {
+  const t = remoteTile("logon", { sessions: "nar" });
+  assert.match(t.serialize, /^0x00000000 response 1 /);
+  assert.match(t.status, /can't sign you in right now/);
+  assert.equal(t.message, undefined, "no password handed over");
+  assert.equal(t["after-refusal"], "changed 1 count 0");
+});
+
+test("sessions can't be read: no tile until they can", () => {
+  assert.equal(remoteTile("logon", { sessions: "x", wait: 2000 }).count, "0 auto 0");
+  assert.equal(remoteTile("logon", { sessions: "xn", wait: 3000 }).count, "1 auto 1");
+});
+
+test("the real session check works on this PC", () => {
+  const r = spawnSync(harness, ["sessions"], { timeout: 30000 });
+  // CI jobs may run where there is no screen: there, "unknown" is the right answer.
+  const answers = process.env.CI
+    ? /^sessions (none|away|remote|unknown)\s*$/
+    : /^sessions (none|away|remote)\s*$/;
+  assert.match(r.stdout.toString(), answers);
 });

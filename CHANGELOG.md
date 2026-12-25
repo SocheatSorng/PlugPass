@@ -2,6 +2,12 @@
 
 All notable changes to PlugPass. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.2.1 - 2026-12-26
+
+- **Fixed:** with the drive plugged in, connecting to that PC with Remote Desktop dropped after a few seconds:
+  the drive signed the PC's own screen back in and took the session. The drive now signs nobody in while
+  Remote Desktop is in use.
+
 ## 1.2.0 - 2026-12-25
 
 - **One drive, several PCs:** the same drive can sign you in to Windows on up to 8 of your PCs. Turn it on

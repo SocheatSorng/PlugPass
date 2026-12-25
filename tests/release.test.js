@@ -94,7 +94,7 @@ test("nothing test-only is in the shipped exe or tile", () => {
     }
   }
   const dll = files.get("PlugPassCredProv.dll");
-  for (const s of ["PLUGPASS_KEY_DIR", "PLUGPASS_HOME"]) {
+  for (const s of ["PLUGPASS_KEY_DIR", "PLUGPASS_HOME", "PLUGPASS_TEST"]) {
     assert.ok(!dll.toString("latin1").includes(s), `tile contains "${s}"`);
     assert.ok(!dll.toString("utf16le").includes(s), `tile contains "${s}" (UTF-16)`);
   }

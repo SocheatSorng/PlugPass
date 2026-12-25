@@ -28,9 +28,9 @@ and of Windows are in *italics*.
 
 You need Windows 10 or 11 and Brave, Chrome or Edge.
 
-1. Download `PlugPass-1.2.0.zip` from the project's GitHub *Releases* page. Next to it is
-   `PlugPass-1.2.0.zip.sha256`: to check the download, open PowerShell in your Downloads folder and run
-   `Get-FileHash PlugPass-1.2.0.zip`; the hash must match the one in that file (and in the release
+1. Download `PlugPass-1.2.1.zip` from the project's GitHub *Releases* page. Next to it is
+   `PlugPass-1.2.1.zip.sha256`: to check the download, open PowerShell in your Downloads folder and run
+   `Get-FileHash PlugPass-1.2.1.zip`; the hash must match the one in that file (and in the release
    notes).
 2. Unzip it anywhere (right-click → *Extract All...*) and double-click `PlugPass.exe`.
    PlugPass isn't code-signed, so Windows may show *Windows protected your PC*: click *More info* →
@@ -204,6 +204,9 @@ again. The window lists the PCs the drive signs in to, with this one marked "(th
 ### Good to know
 
 - Anyone holding the drive can sign in as you to every PC in the list, so keep it safe.
+- Connecting to the PC with Remote Desktop? You can leave the drive plugged in: it signs nobody in while
+  the remote connection is in use. Back at the PC, use your password, or pull the drive and plug it in again. A drive left in
+  can still sign in later, for example after the PC sleeps, so take it with you if the PC must stay locked.
 - Changed your Windows password? The window says Windows rejected the saved password: type the new one
   and click **Update**.
 - Lost a drive? Click **Turn off for all drives** on each PC it signs in to. It works without any drive.
