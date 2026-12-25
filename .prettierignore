@@ -1,6 +1,7 @@
 bin/
 dist/
 node_modules/
+graphify-out/
 tests/out/
 package-lock.json
 *.md

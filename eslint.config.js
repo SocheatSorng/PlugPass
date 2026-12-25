@@ -3,7 +3,7 @@ import security from "eslint-plugin-security";
 import globals from "globals";
 
 export default [
-  { ignores: ["bin/", "dist/", "node_modules/", "tests/out/"] },
+  { ignores: ["bin/", "dist/", "node_modules/", "graphify-out/", "tests/out/"] },
   js.configs.recommended,
   security.configs.recommended,
   {

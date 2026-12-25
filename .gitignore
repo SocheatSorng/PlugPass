@@ -12,6 +12,9 @@ node_modules/
 .eslintcache
 .npm/
 
+# graphify knowledge graph: holds absolute paths, never commit it
+graphify-out/
+
 # Test scratch output (fake drives, fake keys)
 tests/out/
 
