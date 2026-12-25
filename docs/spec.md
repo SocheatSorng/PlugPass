@@ -200,6 +200,9 @@ Passwords for any website (section 3), riskiest first:
     extension and helper version bump, release zip.
 11. **Site checks** (section 4, [phase11-plan.md](phase11-plan.md)): probe and rules, encrypted check
     file, weekly run in the helper, Saved logins window, owner's real check; released as 1.1.0.
+12. **One drive, several PCs** ([spec-several-pcs.md](spec-several-pcs.md),
+    [phase12-plan.md](phase12-plan.md)): a list of PC keys on the drive, the tile that reads it, drives
+    from 1.1.1, the PC list in the Windows sign-in window, owner's real test on two PCs.
 
 ## Success criteria
 
