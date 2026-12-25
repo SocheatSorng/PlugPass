@@ -101,6 +101,11 @@ test("turn off, a rejected password and 'all drives' on one PC leave the other P
   same("all drives off on A");
 });
 
+test("turn off from the command line without the drive is an error, not a false 'removed'", () => {
+  assert.equal(run(pcA, "remove-windows", join(out, "nothing-here")).code, 6);
+  assert.equal(halves(pcA).length, 1);
+});
+
 test("'all drives' still works when this drive's list can't be changed", () => {
   mkdirSync(join(`${listPath(drive)}.tmp`, "in-the-way"), { recursive: true });
   ok(pcA, "remove-windows", "--all", drive);

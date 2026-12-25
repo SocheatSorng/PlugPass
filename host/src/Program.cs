@@ -19,7 +19,7 @@ namespace PlugPass
     // 8 locked (the drive says it already used up its tries; nothing is erased on its word).
     internal static class Program
     {
-        internal const string Version = "1.1.1";
+        internal const string Version = "1.2.0";
         internal const string ExtensionOrigin = "chrome-extension://amppkfbnjicgeeakigkmafdllhknaigl/";
 
         // Runs a key command while holding the key-file lock; a drive that can't be written is an error.
@@ -151,6 +151,10 @@ namespace PlugPass
                     { "on", WindowsKey.IsEnrolled(args[1]) }, { "rejected", WindowsKey.IsRejected(args[1]) }, { "pcs", pcs } }));
                 Console.OpenStandardOutput().Write(json, 0, json.Length); // UTF-8, whatever the console uses
                 return 0;
+            }
+            if (args.Length == 2 && args[0] == "windows-window-test")
+            {
+                return WindowsWindowTest(args[1] == "none" ? null : args[1]);
             }
             if (args.Length == 3 && args[0] == "remove-pc")
             {
@@ -425,7 +429,7 @@ namespace PlugPass
                 }
                 else
                 {
-                    WindowsKey.Remove(root);
+                    WindowsKey.Remove(root, null);
                 }
             }
             catch (IOException ex)
@@ -930,6 +934,56 @@ namespace PlugPass
         // Shows the Saved logins window off-screen and prints what its site checks show, after one
         // action: show (as opened), filter ("Show only those"), check (Check now, until it ends) or
         // lock (Windows locks while Check now runs).
+        // The real Windows sign-in window, off-screen. Steps come on stdin, one per line (see
+        // WindowsSignInForm.TestStep), plus "answer yes|no" for the questions that follow,
+        // "unplug" and "plug <folder>". Prints what the
+        // window shows after opening and after each step, as one line of JSON.
+        private static int WindowsWindowTest(string root)
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PLUGPASS_HOME")))
+            {
+                return Fail(7, "Only with PLUGPASS_HOME set.");
+            }
+            System.Windows.Forms.Application.EnableVisualStyles();
+            WindowsSignInForm f = new WindowsSignInForm(root, "alex");
+            bool answer = true;
+            string asked = "";
+            f.TestAnswer = delegate(string question) { asked += question; return answer; };
+            f.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+            f.Location = new System.Drawing.Point(-4000, -4000);
+            f.ShowInTaskbar = false;
+            f.Show();
+            string step = "";
+            do
+            {
+                if (step.StartsWith("answer ", StringComparison.Ordinal))
+                {
+                    answer = step == "answer yes";
+                }
+                else if (step == "unplug")
+                {
+                    System.IO.Directory.Move(root, root + "-out");
+                }
+                else if (step.StartsWith("plug ", StringComparison.Ordinal))
+                {
+                    System.IO.Directory.Move(step.Substring(5), root); // another drive on the same letter
+                }
+                else if (step.Length > 0)
+                {
+                    f.TestStep(step);
+                }
+                System.Windows.Forms.Application.DoEvents(); // Remove runs after its click
+                Dictionary<string, object> report = f.TestReport();
+                report["asked"] = asked;
+                asked = "";
+                byte[] line = Bytes.Utf8(Json.Write(report) + "\n");
+                Console.OpenStandardOutput().Write(line, 0, line.Length);
+            }
+            while ((step = StdIn.ReadLine()) != null);
+            f.Dispose();
+            return 0;
+        }
+
         private static int WindowSiteTest(string root, Vault vault, string mode)
         {
             System.Windows.Forms.Application.EnableVisualStyles();

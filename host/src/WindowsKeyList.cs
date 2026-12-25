@@ -89,6 +89,13 @@ namespace PlugPass
             return list;
         }
 
+        internal static FileState StateOf(string root)
+        {
+            WindowsKeyList list = Load(root);
+            list.Clear();
+            return list.State;
+        }
+
         // Drops these PCs (enrolment IDs in hex) and wipes their keys. True if any was in the list.
         internal bool Remove(List<string> ids)
         {

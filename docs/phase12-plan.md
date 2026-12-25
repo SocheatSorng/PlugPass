@@ -1,6 +1,6 @@
 # Phase 12 plan: one drive, several PCs
 
-Status: approved 2026-12-25 (both decisions as recommended). Tasks 1 to 3 and checkpoint A done 2026-12-25.
+Status: approved 2026-12-25 (both decisions as recommended). Tasks 1 to 4 and checkpoint A done 2026-12-25.
 Spec: [spec-several-pcs.md](spec-several-pcs.md). Intent: [intent/several-pcs.md](intent/several-pcs.md).
 Builds on phase 4 (sign-in tile, `WindowsKey`). Tasks are tracked in PhaseBoard (PPASS).
 
@@ -103,10 +103,20 @@ The PC list, "(this PC)", "Remove...", the new warning, and the damaged, newer a
 - Files: `host/src/WindowsSignInForm.cs`, `host/src/Program.cs`, `tools/ui-harness/`,
   `tests/windows-signin-window.test.js`. Size: M. Depends on: 3.
 
+**As built:** the tests click the real window's buttons off-screen (`windows-window-test`, test build only).
+The questions before removing something have Cancel as the default, and the keyboard never starts on a
+"Remove..." button. Not fitted: 8 PCs on a 768-pixel-high screen at 125%, where the list would need to scroll.
+
 ### Checkpoint B: ready for the owner's test
 Lint, build, all tests; `/security-review` of the branch. User guide sections 7 (several PCs, lost
 drive on each PC, PC names readable), README line, `docs/windows-signin-recovery.md` re-read, and
 `docs/phase12-manual-test.md`.
+
+**Review (2026-12-25, whole branch, source only):** no exploitable vulnerability found. One bug, fixed with
+tests: with the drive pulled out after the window opened, "Turn off" said off but left this PC's half, so the
+drive still signed in (1.1.1 has this too). "Turn off" now acts on the enrolments the window showed, and a
+missing drive is never taken for one without keys. The version is already 1.2.0, so the owner tests the
+build that would be released.
 
 ### Task 5: owner's real test (you, with my steps)
 Restore point and the recovery page ready on each PC first; you install the tile and type every password.

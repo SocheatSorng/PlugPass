@@ -79,6 +79,9 @@ Each entry: enrolment ID (16), K (32), name length in UTF-16 units (2, little-en
   someone may have a copy of this drive, also click "Turn off for all drives" on that PC."
 - **Turn off for all drives** works as today for this PC, and also removes this PC's entry from the
   drive the window was opened for. It works even when that drive can't be read or changed.
+- When **Turn off** can't change the drive (also when it was pulled out), this PC is still turned off, and the window says that the key
+  is still on the drive.
+- A damaged list is replaced only after a question that also covers old copies of the drive.
 - With 8 PCs in the list, turning on another says to remove one first.
 - The warning becomes "Anyone who has this drive can sign in to every PC in this list."
 - A reinstalled PC shows its old name without "(this PC)". The owner removes that entry; PlugPass

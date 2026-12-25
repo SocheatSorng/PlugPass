@@ -11,6 +11,15 @@ using Microsoft.Win32;
 
 namespace PlugPass
 {
+    // Turned off on this PC (its half is gone, so nothing signs in), but the drive couldn't be changed.
+    internal sealed class KeyLeftOnDriveException : IOException
+    {
+        internal KeyLeftOnDriveException(Exception why)
+            : base("Windows sign-in with this drive is off on this PC, but its key is still on the drive: " + why.Message, why)
+        {
+        }
+    }
+
     // Windows sign-in with the drive (phase 4). Two halves, each useless alone:
     //
     // On the drive (no PIN by design), an enrolment ID and a random key K for each PC, in
@@ -66,8 +75,9 @@ namespace PlugPass
 
         // The enrolment IDs (hex) on this drive whose other half is on this PC: usually one or none.
         // Any other ID belongs to another PC and is never changed here.
-        private static List<string> OwnIds(string root)
+        internal static List<string> OwnIds(string root)
         {
+            RequirePluggedIn(root);
             List<string> own = new List<string>();
             using (RegistryKey store = OpenStore(false))
             {
@@ -115,6 +125,26 @@ namespace PlugPass
                         store.DeleteValue(name, false);
                     }
                 }
+            }
+        }
+
+        // Whether the drive's list has no room left for this PC.
+        internal static bool IsFull(string root)
+        {
+            List<string> own = OwnIds(root);
+            WindowsKeyList list = WindowsKeyList.Load(root);
+            list.Remove(own);
+            int others = list.Entries.Count;
+            list.Clear();
+            return others >= WindowsKeyList.MaxEntries;
+        }
+
+        // A drive that is gone must never look like one without keys.
+        private static void RequirePluggedIn(string root)
+        {
+            if (!Directory.Exists(root))
+            {
+                throw new IOException("the drive isn't plugged in.");
             }
         }
 
@@ -402,15 +432,27 @@ namespace PlugPass
         }
 
         // Turns off this PC's Windows sign-in with this drive: the PC half first, then the key on the
-        // drive. Other PCs' keys stay.
-        internal static void Remove(string root)
+        // drive. Other PCs' keys stay. The window passes the enrolments it showed as this PC's, so pulling or
+        // swapping the drive before the click still turns off the right ones; null means read the drive.
+        internal static void Remove(string root, List<string> shown)
         {
             Locked(delegate
             {
-                List<string> own = OwnIds(root);
+                List<string> own = shown ?? OwnIds(root);
                 FinishInterrupted(own);
                 own.ForEach(DeleteEnrolment);
-                DeleteFromDrive(root, own);
+                try
+                {
+                    DeleteFromDrive(root, own);
+                }
+                catch (IOException ex)
+                {
+                    throw new KeyLeftOnDriveException(ex);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    throw new KeyLeftOnDriveException(ex);
+                }
             });
         }
 
@@ -418,6 +460,7 @@ namespace PlugPass
         // so nothing is deleted on a drive that can hold links, or through a linked folder.
         private static void DeleteFromDrive(string root, List<string> ids)
         {
+            RequirePluggedIn(root);
             string folder = Path.Combine(root, KeyFile.FolderName);
             if (ids.Count == 0 || !Directory.Exists(folder))
             {
