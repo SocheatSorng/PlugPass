@@ -679,7 +679,7 @@ test("a damaged main file falls back to the backup, with a notice", () => {
   );
   const damages = {
     truncated: good.subarray(0, 100),
-    "bit flip": Buffer.from(good).fill(0x55, HEADER + IV, HEADER + IV + 1),
+    "bit flip": Buffer.from(good).fill(good[HEADER + IV] ^ 1, HEADER + IV, HEADER + IV + 1),
     zeroed: Buffer.alloc(good.length),
     empty: Buffer.alloc(0),
   };

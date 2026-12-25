@@ -357,8 +357,10 @@ test("damaged, cut-off, foreign or missing check files mean 'off, no history' an
   assert.equal(d.state().status, "missing");
   assert.equal(cli(["site-weekly", d.root], [vk(d.v), "on"]).code, 0);
   const good = readFileSync(sitesPath(d.root));
+  const damaged = Buffer.from(good);
+  damaged[50] ^= 1; // flipped, not set: a set value can match the random byte already there
   const cases = {
-    damaged: Buffer.from(good).fill(0x55, 50, 51),
+    damaged,
     cut: good.subarray(0, good.length - 10),
     junk: Buffer.from("not a check file at all, not even close"),
   };
