@@ -28,9 +28,9 @@ and of Windows are in *italics*.
 
 You need Windows 10 or 11 and Brave, Chrome or Edge.
 
-1. Download `PlugPass-1.1.1.zip` from the project's GitHub *Releases* page. Next to it is
-   `PlugPass-1.1.1.zip.sha256`: to check the download, open PowerShell in your Downloads folder and run
-   `Get-FileHash PlugPass-1.1.1.zip`; the hash must match the one in that file (and in the release
+1. Download `PlugPass-1.2.0.zip` from the project's GitHub *Releases* page. Next to it is
+   `PlugPass-1.2.0.zip.sha256`: to check the download, open PowerShell in your Downloads folder and run
+   `Get-FileHash PlugPass-1.2.0.zip`; the hash must match the one in that file (and in the release
    notes).
 2. Unzip it anywhere (right-click → *Extract All...*) and double-click `PlugPass.exe`.
    PlugPass isn't code-signed, so Windows may show *Windows protected your PC*: click *More info* →
@@ -73,7 +73,8 @@ Start menu → **PlugPass**. Pick your USB flash drive, choose a PIN and click *
   passwords keep working; set the drive up again and add it to Google again. Saved logins on the
   drive still open with their passphrase.
 - **Change PIN...** changes it (you need the current PIN).
-- The drive's key works only on the PC where you set it up: a copy of the drive is useless elsewhere.
+- The drive's Google key works only on the PC where you set it up: a copy of the drive can't use it
+  elsewhere. Windows sign-in can be turned on for [more PCs](#7-windows-sign-in).
 - Keep the drive apart from the PC, for example on your keyring rather than in the laptop bag. The
   8-try limit protects against someone with only the drive. Someone who has the drive and can use
   your Windows account on that PC (with Windows sign-in turned on, the drive alone signs them in) can
@@ -187,10 +188,27 @@ For a local Windows account, on a drive formatted as FAT32 or exFAT.
 From then on, with the drive plugged in, Windows signs you in and unlocks without typing. Without it,
 your password works as always: PlugPass never hides Windows' own sign-in options.
 
-- Anyone holding the drive can sign in to this PC as you, so keep it safe.
+### Several PCs
+
+One drive can sign you in to up to 8 of your PCs. On each one, install PlugPass 1.2.0 or
+newer, plug in the drive and turn Windows sign-in on with that PC's own password. Don't set the drive up
+again. The window lists the PCs the drive signs in to, with this one marked "(this PC)".
+
+- **Turn off** stops it on this PC only. **Remove...** takes another PC off the drive, for example one you
+  no longer have.
+- A PC still on PlugPass 1.1.1 keeps signing in with a drive it already uses. Don't turn Windows sign-in on
+  or off there with a drive you share: 1.1.1 can delete another PC's key. Update PlugPass there first.
+- The names of your PCs can be read by anyone who has the drive. Your Windows user names and passwords are
+  not on it.
+
+### Good to know
+
+- Anyone holding the drive can sign in as you to every PC in the list, so keep it safe.
 - Changed your Windows password? The window says Windows rejected the saved password: type the new one
   and click **Update**.
-- **Turn off** stops it for one drive; lost a drive? **Turn off for all drives**.
+- Lost a drive? Click **Turn off for all drives** on each PC it signs in to. It works without any drive.
+- The window says the list of PCs is damaged? Turn Windows sign-in on again on each PC. If someone may have
+  an old copy of the drive, click **Turn off for all drives** first.
 - If the sign-in screen ever misbehaves, follow
   [If the PlugPass sign-in tile ever gets in the way](windows-signin-recovery.md). Print it or keep it
   on your phone.
@@ -207,7 +225,7 @@ your password works as always: PlugPass never hides Windows' own sign-in options
   make a fresh backup now. If the PIN is gone too, only a backup and its recovery code can bring the
   logins back.
 - Lost the drive: sign in with your passwords. Remove the key in your Google account (*Passkeys
-  and security keys*), use **Turn off for all drives** for Windows sign-in, and restore a backup onto a
+  and security keys*), click **Turn off for all drives** (Windows sign-in) on each PC it signs in to, and restore a backup onto a
   new drive.
 
 ## 9. Uninstall

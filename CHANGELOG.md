@@ -2,6 +2,18 @@
 
 All notable changes to PlugPass. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.2.0 - 2026-12-25
+
+- **One drive, several PCs:** the same drive can sign you in to Windows on up to 8 of your PCs. Turn it on
+  once on each PC. The Windows sign-in window lists them, and "Remove..." takes one off the drive.
+- **Fixed:** with a drive that only signed in to another PC, the window said Windows sign-in was ON, and
+  "Turn off" deleted the other PC's key.
+- **Fixed:** "Turn off" after pulling the drive out said off, but the drive could still sign in.
+- "Turn off for all drives" now works even when the plugged-in drive can't be read or changed.
+- An update of a drive's Windows sign-in that was cut off can no longer leave an old copy of the drive working.
+- The drive gets a new file, `windows.keys`. Drives from 1.1.1 and older keep working as they are, and move
+  to the new file when you click "Update" on their PC.
+
 ## 1.1.1 - 2026-12-10
 
 - **Saved logins on small screens:** at 150% display scale on a 1366x768 screen the window no longer

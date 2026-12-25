@@ -3,18 +3,19 @@
 Turn a normal USB flash drive into a key for:
 
 - Google sign-in (Brave, Chrome and Edge): plug in the drive, type your PIN, done.
-- Windows sign-in (local account): with the drive plugged in, Windows signs you in by itself.
+- Windows sign-in (local account): with the drive plugged in, Windows signs you in by itself. One
+  drive can do this on up to 8 of your PCs.
 - Saved logins for any website: kept encrypted on the drive, filled with one click, saved after you
   sign in, with backups under a recovery code.
 
 Your normal passwords keep working, with or without the drive.
 
-> Status: 1.1.1. All three work and are tested on the owner's PC. See [CHANGELOG.md](CHANGELOG.md)
+> Status: 1.2.0. All three work and are tested on the owner's PC. See [CHANGELOG.md](CHANGELOG.md)
 > and the plan in [docs/spec.md](docs/spec.md).
 
 ## Install and use
 
-Download `PlugPass-1.1.1.zip` from the GitHub Releases page, unzip it, run `PlugPass.exe` and click
+Download `PlugPass-1.2.0.zip` from the GitHub Releases page, unzip it, run `PlugPass.exe` and click
 **Install**, then load the extension in your browser. Upgrading from 0.3.0: run the new `PlugPass.exe`,
 click **Update**, then reload the extension.
 
@@ -31,7 +32,7 @@ sign-in screen ever misbehaves: [docs/windows-signin-recovery.md](docs/windows-s
 - A Windows sign-in tile (`credprov/`, C++) signs you in when the drive is present.
 
 A flash drive is not a hardware key: its files can be copied. PlugPass limits what a copy is worth:
-Google needs the PIN, the Windows sign-in only works on your own PC, and the saved logins need the PIN
+Google needs the PIN, the Windows sign-in only works on the PCs you turned it on for, and the saved logins need the PIN
 on your PC or the passphrase anywhere else.
 
 ## Requirements

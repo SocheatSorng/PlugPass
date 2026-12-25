@@ -43,7 +43,7 @@ programs installed after it.
 - `C:\Program Files\PlugPass\PlugPassCredProv.dll`, the tile (and `PlugPass.exe`, the admin copy of the app)
 - `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{9170534E-8919-480A-A99A-4EF4979FE7A3}`
 - `HKLM\SOFTWARE\Classes\CLSID\{9170534E-8919-480A-A99A-4EF4979FE7A3}`
-- `HKLM\SOFTWARE\PlugPass\SignIn`, your encrypted password, one value per drive (only SYSTEM and
+- `HKLM\SOFTWARE\PlugPass\SignIn`, your encrypted password, one value per drive, and small notes beside it (only SYSTEM and
   Administrators can read it)
 
 If Windows rejected the saved password (you changed it), the tile stops on its own; open PlugPass →
