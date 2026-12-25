@@ -1,7 +1,6 @@
 # Spec delta: one drive, several PCs (phase 12)
 
-Status: approved 2026-12-25. Plan:
-[phase12-plan.md](phase12-plan.md).
+Status: implemented in 1.2.0. Plan: [phase12-plan.md](phase12-plan.md).
 
 Agreed intent: [intent/several-pcs.md](intent/several-pcs.md). Changes [spec.md](spec.md) section 2,
 "Windows: sign-in tile". Everything not changed here is inherited from `spec.md`, including its

@@ -1,6 +1,6 @@
 # Phase 12 plan: one drive, several PCs
 
-Status: approved 2026-12-25 (both decisions as recommended). Tasks 1 to 4 and checkpoint A done 2026-12-25.
+Status: approved 2026-12-25 (both decisions as recommended). Done 2026-12-25, released as 1.2.0.
 Spec: [spec-several-pcs.md](spec-several-pcs.md). Intent: [intent/several-pcs.md](intent/several-pcs.md).
 Builds on phase 4 (sign-in tile, `WindowsKey`). Tasks are tracked in PhaseBoard (PPASS).
 

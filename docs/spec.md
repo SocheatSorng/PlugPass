@@ -11,7 +11,7 @@ Status: draft, 2026-11-24; passwords section added 2026-11-28; site checks (sect
 Turn a normal USB flash drive into a security key for:
 
 1. **Google sign-in** in Chrome/Edge: drive + PIN (min 6 characters).
-2. **Windows sign-in** for one local account on one PC: drive only, no typing.
+2. **Windows sign-in** for one local account on each of up to 8 PCs: drive only, no typing.
 3. **Passwords for any website** in Chrome/Edge/Brave: saved logins on the drive, PIN once per
    plug-in, filled with one click.
 
@@ -66,6 +66,10 @@ which phase 1 serves. Google sign-in with it: pending.
   tile works as always.
 - If the Windows password changes, sign-in with the stored one fails: the tile steps aside and the
   helper asks to re-enrol at the next sign-in.
+- One drive can do this on up to 8 PCs (since 1.2.0). `PlugPass\windows.keys` holds one entry per PC: its
+  enrolment ID, its own K and the PC's name. Each PC changes only its own entry, and the owner can take
+  another PC off the drive. Format, drives from 1.1.1 (`windows.key`), window and security notes:
+  [spec-several-pcs.md](spec-several-pcs.md).
 - PlugPass never filters or hides Windows' own providers (no `ICredentialProviderFilter`). Safe Mode
   doesn't load third-party providers, so it is always a way back in.
 - Needs a C++ compiler (Visual Studio Build Tools); not installed yet. Decide before phase 4.
@@ -202,7 +206,7 @@ Passwords for any website (section 3), riskiest first:
     file, weekly run in the helper, Saved logins window, owner's real check; released as 1.1.0.
 12. **One drive, several PCs** ([spec-several-pcs.md](spec-several-pcs.md),
     [phase12-plan.md](phase12-plan.md)): a list of PC keys on the drive, the tile that reads it, drives
-    from 1.1.1, the PC list in the Windows sign-in window, owner's real test on two PCs.
+    from 1.1.1, the PC list in the Windows sign-in window, owner's real test on two PCs; released as 1.2.0.
 
 ## Success criteria
 
